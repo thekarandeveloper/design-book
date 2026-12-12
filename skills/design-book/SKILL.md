@@ -486,12 +486,16 @@ Both are in `~/.claude/agents/`, installed with this skill, and hand back two li
 ## The board keeps its own history, on the branch you are already on
 
 Whatever branch the checkout is on, a change to the board's own files (the board file,
-`pages/`, `refs/`, `parts/`, `gen/`) is committed to that branch, locally, a few seconds
-after you stop. Nothing is fetched, nothing is pushed, no branch is changed, no history is
-rewritten. The commit is made with a pathspec, so anything you have staged elsewhere stays
-staged and is never swept into it. So:
+`pages/`, `refs/`, `parts/`, `gen/`) is committed to that branch a few seconds after you
+stop, and the commit is pushed to that branch's remote (its upstream, or `origin` under the
+same name when it has none yet). Nothing is fetched or merged, a push is never forced, no
+branch is changed, no history is rewritten. A push the remote refuses, or one that would ask
+for a login, is skipped and said in the board's log; the next commit tries again. The commit
+is made with a pathspec, so anything you have staged elsewhere stays staged and is never
+swept into it. `designbook.pushHistory` off keeps the commits local. So:
 
-- **Do not run git for the board.** No commit for these files: it has already made one.
+- **Do not run git for the board.** No commit and no push for these files: it has already
+  made both.
   Your own code is yours to commit as usual.
 - **Delete a frame through the board:** `POST $B/frame/delete`, and a reference through
   `POST $B/ref/delete`. Nothing is destroyed: the file goes to `.designbook/.trash/`.
@@ -608,6 +612,11 @@ is a default from now on, not a preference to weigh.
 - **A set of options differs in one thing.** Everything a set shares is kept identical so
   that the thing being chosen is the only thing that moves. Build that shared part once,
   as a part, and let each option carry only its own difference.
+- **No white photo box on a coloured screen.** A product packshot shot on white, dropped
+  into a white tile on a saturated page (Sakhi's period-day pink), reads as pasted in.
+  Tint the tile with the page's own light role and multiply the photo onto it, or cut the
+  product out and stand it on the app's own translucent tile or straight on the card
+  (Sakhi iOS, 2026-12-07).
 
 ## Before handing a frame over, look at it
 

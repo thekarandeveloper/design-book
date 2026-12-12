@@ -90,10 +90,10 @@ class BoardEditor {
     // nothing else here starts.
     ensureClaudeContext(canvas);
 
-    panels.set(canvas.root, panel);
+    panels.set(canvas.id, panel);
     panel.onDidDispose(() => {
-      if (panels.get(canvas.root) === panel) panels.delete(canvas.root);
-      releaseServer(canvas.root);
+      if (panels.get(canvas.id) === panel) panels.delete(canvas.id);
+      releaseServer(canvas.id);
     });
     panel.webview.options = { enableScripts: true, localResourceRoots: [] };
     wirePanel(panel, canvas);
@@ -107,8 +107,8 @@ class BoardEditor {
     }
     hideChrome(canvas);
 
-    const route = pendingRoute.get(canvas.root) || 'pages';
-    pendingRoute.delete(canvas.root);
+    const route = pendingRoute.get(canvas.id) || 'pages';
+    pendingRoute.delete(canvas.id);
     // The theme rides in the address so the board is never the wrong colour for a
     // moment on the way in.
     panel.webview.html = frameHtml(`http://localhost:${port}/?theme=${editorTheme()}#/${route}`, port);
@@ -118,8 +118,14 @@ class BoardEditor {
 }
 
 function wirePanel(panel, canvas) {
+  // The sidebar follows the board in front.
+  panel.onDidChangeViewState(() => { if (panel.active) state.hooks.boardActive(canvas); });
+  if (panel.active) state.hooks.boardActive(canvas);
   panel.webview.onDidReceiveMessage(msg => {
     if (!msg || typeof msg !== 'object') return;
+    // Everything the board says, the sidebar hears too: which frame is chosen, which
+    // view is up, that it has loaded.
+    state.hooks.fromBoard(canvas, msg);
     if (msg.type === 'log') state.log && state.log.show();
     if (msg.type === 'changed') tree.refresh();
     // The setup pass has finished, so the repo has a board file now. The panel that ran
@@ -219,7 +225,7 @@ async function openCanvas(canvas, route) {
   }
 
   // Routing an open board keeps its state, which reopening its tab would lose.
-  const panel = panels.get(canvas.root);
+  const panel = panels.get(canvas.id);
   if (panel) {
     panel.webview.postMessage({ type: 'route', route: '/' + (route || 'pages') });
     try { panel.reveal(vscode.ViewColumn.Active, false); } catch (_) {}
@@ -230,7 +236,7 @@ async function openCanvas(canvas, route) {
     const written = ensureBoardFile(canvas.folder, canvas.name);
     if (!written) return;
   }
-  pendingRoute.set(canvas.root, route || 'pages');
+  pendingRoute.set(canvas.id, route || 'pages');
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(canvas.file), VIEW_TYPE);
 }
 
@@ -244,7 +250,7 @@ async function openCanvas(canvas, route) {
 async function openSetup(folder) {
   const canvas = canvasForBoard(legacyBoardPath(folder));
 
-  const open = panels.get(canvas.root);
+  const open = panels.get(canvas.id);
   if (open) {
     try { open.reveal(vscode.ViewColumn.Active, false); } catch (_) {}
     return;
@@ -256,10 +262,10 @@ async function openSetup(folder) {
     vscode.ViewColumn.Active,
     { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [] }
   );
-  panels.set(canvas.root, panel);
+  panels.set(canvas.id, panel);
   panel.onDidDispose(() => {
-    if (panels.get(canvas.root) === panel) panels.delete(canvas.root);
-    releaseServer(canvas.root);
+    if (panels.get(canvas.id) === panel) panels.delete(canvas.id);
+    releaseServer(canvas.id);
   });
   wirePanel(panel, canvas);
   panel.webview.html = startingHtml(canvas.name);
@@ -286,7 +292,7 @@ const failedHtml = name =>
   shellHtml(`<b>${name}</b><br>The board server did not start. The log says why.`);
 
 function postToPanel(canvas, message) {
-  const panel = canvas && panels.get(canvas.root);
+  const panel = canvas && panels.get(canvas.id);
   if (panel) panel.webview.postMessage(message);
 }
 
@@ -299,35 +305,59 @@ function frameHtml(url, port) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src ${origin};">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #141618; }
-  iframe { display: block; width: 100%; height: 100%; border: 0; }
-  #fail { display: none; padding: 40px; color: #8b9299; font: 13px/1.7 -apple-system, system-ui, sans-serif; }
-  #fail button { margin-top: 12px; padding: 6px 12px; border: 1px solid #2a2e33; border-radius: 6px; background: #22262a; color: #e6e8ea; font: inherit; cursor: pointer; }
+  iframe { position: relative; z-index: 1; display: block; width: 100%; height: 100%; border: 0; }
+  /* Under the board, so a board that has not painted yet shows this rather than a bare
+     panel. */
+  #wait { position: absolute; inset: 0; display: grid; place-items: center; color: #8b9299; font: 13px/1.7 -apple-system, system-ui, sans-serif; }
+  #fail { display: none; position: absolute; inset: 0; z-index: 2; background: #141618; padding: 40px; color: #8b9299; font: 13px/1.7 -apple-system, system-ui, sans-serif; }
+  #fail button { margin: 12px 8px 0 0; padding: 6px 12px; border: 1px solid #2a2e33; border-radius: 6px; background: #22262a; color: #e6e8ea; font: inherit; cursor: pointer; }
+  #fail button.go { background: #2f6fed; border-color: #2f6fed; color: #fff; }
 </style>
 </head>
 <body>
+<div id="wait">Opening the board...</div>
 <iframe id="canvas" src="${url}"></iframe>
 <div id="fail">
-  <p>The board server did not answer on port ${port}.</p>
+  <p id="failText">The board server did not answer on port ${port}.</p>
+  <button class="go" id="again">Reload the board</button>
   <button id="showLog">Show the server log</button>
 </div>
 <script>
   const vscode = acquireVsCodeApi();
   const frame = document.getElementById('canvas');
+  const fail = document.getElementById('fail');
   document.getElementById('showLog').addEventListener('click', () => vscode.postMessage({ type: 'log' }));
+  document.getElementById('again').addEventListener('click', () => {
+    fail.style.display = 'none';
+    heard = false;
+    frame.src = ${JSON.stringify(url)};
+    watch();
+  });
+
+  // The board says something the moment it is up. A tab that hears nothing was left as a
+  // bare panel when the server restarted under it or the page never loaded, so after a
+  // while it says so and offers the one thing that fixes it.
+  let heard = false;
+  let timer = 0;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (heard) return;
+      document.getElementById('failText').textContent = 'The board did not come up. Its server may have restarted.';
+      fail.style.display = 'block';
+    }, 12000);
+  };
+  watch();
 
   window.addEventListener('message', ev => {
     // From the board itself, on to the extension; from the extension, on to the board.
-    if (ev.source === frame.contentWindow) vscode.postMessage(ev.data);
+    if (ev.source === frame.contentWindow) {
+      heard = true;
+      if (fail.style.display === 'block') fail.style.display = 'none';
+      vscode.postMessage(ev.data);
+    }
     else frame.contentWindow.postMessage(ev.data, '*');
   });
-
-  setTimeout(() => {
-    try { if (!frame.contentWindow || frame.contentWindow.length === undefined) throw 0; }
-    catch (_) {
-      frame.style.display = 'none';
-      document.getElementById('fail').style.display = 'block';
-    }
-  }, 8000);
 </script>
 </body>
 </html>`;

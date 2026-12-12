@@ -12,6 +12,7 @@
 //   src/server.js        the board server for a board, and talking to it
 //   src/board-editor.js  the board as an editor tab, and the webview it holds
 //   src/claude.js        the pointer in CLAUDE.md, and the arrow on a frame
+//   src/sidebar.js       the sidebar: one board's screens, design system and moodboard
 
 const vscode = require('vscode');
 const fs = require('node:fs');
@@ -21,7 +22,7 @@ const state = require('./src/state');
 const {
   BOOK_DIR, BOOK_EXT,
   canvases, canvasFor, canvasForBoard, firstCanvas, forgetBoards,
-  ensureBoardFile, ensureResources, foldersWithoutCanvas, gitRepos,
+  ensureBoardFile, ensureResources, foldersWithoutCanvas, gitRepos, groupPages,
   findDesignTokens, isFile
 } = require('./src/boards');
 const { request, ensureServer, stopServer, stopAll } = require('./src/server');
@@ -31,6 +32,7 @@ const {
 const { ensureClaudeContext, askClaude } = require('./src/claude');
 const { ensureSkill, skillHome } = require('./src/skill');
 const { ensureAgents } = require('./src/agents');
+const { Sidebar, VIEW_ID } = require('./src/sidebar');
 
 let log;
 let tree;
@@ -38,16 +40,30 @@ let tree;
 function activate(context) {
   state.extensionPath = context.extensionPath;
   log = state.log = vscode.window.createOutputChannel('Design');
-  tree = new CanvasTree();
+  const sidebar = new Sidebar(context);
+  tree = {
+    refresh() {
+      forgetBoards();
+      setContext();
+      sidebar.refresh();
+    }
+  };
   state.hooks.refresh = () => tree.refresh();
   state.hooks.start = () => start();
+  state.hooks.fromBoard = (canvas, msg) => sidebar.fromBoard(canvas, msg);
+  state.hooks.boardActive = canvas => sidebar.boardActive(canvas);
 
   const cmd = (name, fn) => vscode.commands.registerCommand('designbook.' + name, fn);
   const canvasOf = item => item?.canvas || firstCanvas();
 
   context.subscriptions.push(
     log,
-    vscode.window.registerTreeDataProvider('designbook.tree', tree),
+    // Kept alive while hidden: it holds which groups are folded and where it was
+    // scrolled, and drawing eighty screens again every time the sidebar is shown is a
+    // flicker nobody needs.
+    vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
 
     // Opening a `.designbook` file opens the board it describes.
     vscode.window.registerCustomEditorProvider(VIEW_TYPE, new BoardEditor(), {
@@ -77,7 +93,7 @@ function activate(context) {
     cmd('restart', item => {
       const canvas = canvasOf(item);
       if (!canvas) return;
-      stopServer(canvas.root);
+      stopServer(canvas.id);
       ensureServer(canvas).then(() => tree.refresh());
     }),
     cmd('showLog', () => log.show()),
@@ -217,71 +233,6 @@ function setContext() {
   vscode.commands.executeCommand('setContext', 'designbook.hasCanvas', canvases().length > 0);
 }
 
-// ── the tree ──────────────────────────────────────────────────────────────
-
-class CanvasTree {
-  constructor() {
-    this._emitter = new vscode.EventEmitter();
-    this.onDidChangeTreeData = this._emitter.event;
-  }
-  refresh() {
-    forgetBoards();
-    setContext();
-    this._emitter.fire();
-  }
-  getTreeItem(item) { return item; }
-
-  // Every board in the workspace, in one list, however many repos are open. Under them,
-  // a row for each folder that has no board yet, which is where setting one up starts.
-  async getChildren(item) {
-    if (item) return [];
-    const nodes = canvases().map(canvasNode);
-    for (const folder of foldersWithoutCanvas()) {
-      nodes.push(node(`Set up ${path.basename(folder).replace(/^\d+-/, '')}`, NONE, {
-        contextValue: 'setup',
-        iconPath: new vscode.ThemeIcon('add'),
-        description: 'no board here yet',
-        tooltip: folder,
-        command: { command: 'designbook.setUp', title: 'Set up', arguments: [folder] }
-      }));
-    }
-    return nodes;
-  }
-}
-
-function node(label, collapsible, props) {
-  return Object.assign(new vscode.TreeItem(label, collapsible), props);
-}
-
-const COLLAPSED = vscode.TreeItemCollapsibleState.Collapsed;
-const NONE = vscode.TreeItemCollapsibleState.None;
-
-// One row per board. The folder is on every row, always, because two repos can hold a
-// board of the same name and the name alone would not tell them apart.
-function canvasNode(canvas) {
-  return node(canvas.name, NONE, {
-    kind: 'canvas', canvas, contextValue: 'canvas',
-    iconPath: new vscode.ThemeIcon('layout'),
-    resourceUri: vscode.Uri.file(canvas.file),
-    tooltip: canvas.file,
-    description: folderLabel(canvas.folder),
-    command: { command: 'designbook.open', title: 'Open board', arguments: [{ canvas, route: 'pages' }] }
-  });
-}
-
-// Where a board lives, said the way the workspace reads it: "Plate / 02-Platforms", so a
-// nested repo is named by the product it belongs to rather than by `01-App` on its own.
-function folderLabel(folder) {
-  for (const open of vscode.workspace.workspaceFolders || []) {
-    const root = open.uri.fsPath;
-    if (folder !== root && !folder.startsWith(root + path.sep)) continue;
-    const base = path.basename(root).replace(/^\d+-/, '');
-    const rel = path.relative(root, folder);
-    return rel ? `${base} / ${rel}` : base;
-  }
-  return folder;
-}
-
 // Setting a repo up.
 //
 // Nothing is written from here. A repo with no board file is given the board itself,
@@ -341,6 +292,15 @@ async function newCanvasFile() {
   ensureResources(canvas);
   const written = ensureBoardFile(folder, name);
   if (!written) return;
+  // The folder holds two boards from this moment, so the pages in it are sorted into one
+  // folder per board. Everything else in the folder stays shared, which is the reason two
+  // boards sit beside one folder at all.
+  const { moved } = groupPages(folder);
+  if (moved) {
+    vscode.window.showInformationMessage(
+      `${moved} pages were put in a folder of their own, one per board. The moodboard, the parts and the tokens stay shared.`
+    );
+  }
   forgetBoards();
   tree.refresh();
   ensureClaudeContext(canvas);

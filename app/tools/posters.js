@@ -28,27 +28,41 @@ export function cacheRoot(boardRoot) {
 
 const stem = id => String(id).replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'frame';
 
-export function posterFiles(boardRoot, id) {
+export function posterFiles(boardRoot, id, kind) {
   const dir = path.join(cacheRoot(boardRoot), 'posters');
-  return { dir, img: path.join(dir, stem(id) + '.jpg'), meta: path.join(dir, stem(id) + '.json') };
+  return {
+    dir,
+    img: path.join(dir, stem(id) + '.' + (kind === 'png' ? 'png' : 'jpg')),
+    meta: path.join(dir, stem(id) + '.json')
+  };
 }
 
 // What a picture is of.
 //
-// A poster is current when the frame's own file and its size are the ones it was drawn at.
-// When something else in the project changed it is stale but still better than nothing,
-// and it is drawn again the next time somebody has looked at the real thing and gone away.
+// A poster is current when everything it is a picture of is what it was drawn from: the
+// frame's own file, its size, its device, and the look every page shares (`want.look`:
+// the project's tokens and fonts, the parts, the assets, the kit, the renderer).
+//
+// A STALE PICTURE IS NOT BETTER THAN NOTHING. It used to be kept "until somebody looked at
+// the real thing", and a board zoomed out then showed every onboarding screen in the kit's
+// blue while zoomed in they were the project's pink: the tokens had changed, no page file
+// had, so every picture still counted as current (KNOWN-ISSUES 7, again). A frame with no
+// picture says so and asks for one; a frame with the wrong one lies.
 //
 // A DIFFERENT SIZE IS NOT STALE, IT IS THE WRONG PICTURE. Stretching a 393 wide picture
 // across a 474 wide frame is not a slightly old board, it is a board of squashed screens,
 // and that is what the day the device arrived looked like from far enough out to see
 // posters rather than pages. One of those is thrown away and the frame waits for its own.
 export function readPoster(boardRoot, id, want) {
-  const files = posterFiles(boardRoot, id);
   try {
+    const files = posterFiles(boardRoot, id, 'jpg');
     const meta = JSON.parse(fs.readFileSync(files.meta, 'utf8'));
+    // A picture of a frame with a phone round it is a PNG, because the board has to show
+    // through where the chassis is not. Everything else is a JPEG, which is a quarter of
+    // the weight for the same thumbnail.
+    files.img = posterFiles(boardRoot, id, meta.kind).img;
     if (!fs.existsSync(files.img)) return null;
-    if (want && (meta.width !== want.width || meta.height !== want.height)) return null;
+    if (want && 'width' in want && (meta.width !== want.width || meta.height !== want.height)) return null;
     // The device, drawn or not, is part of what the picture is of.
     //
     // Turning the phone off a frame changes what it looks like and nothing else: the
@@ -56,8 +70,14 @@ export function readPoster(boardRoot, id, want) {
     // before was still counted as current and a board zoomed out kept showing the bezels
     // after they had been turned off, and showing none after they were turned back on.
     if (want && 'bezel' in want && !!meta.bezel !== !!want.bezel) return null;
-    const fresh = !want || !want.changed || meta.changed === want.changed;
-    return { file: files.img, meta, fresh };
+    // Drawn before the board knew a device needs a picture it can see through. A phone
+    // on a white sheet is not a picture of this frame, and which kind this one was is
+    // not written down, so it is drawn again. Once: every picture taken since says what
+    // it is, and a board does this one time after an update.
+    if (!meta.kind) return null;
+    const fresh = !want || ((!want.changed || meta.changed === want.changed)
+      && (!('look' in want) || meta.look === want.look));
+    return { file: files.img, kind: meta.kind === 'png' ? 'png' : 'jpg', meta, fresh };
   } catch (_) {
     return null;
   }
@@ -104,12 +124,20 @@ async function capture({ url, width, height }) {
       await new Promise(r => setTimeout(r, 200));
     }
     const scale = Math.min(1, ACROSS / w, MOST_DOWN / full);
+    // A page that draws a phone round itself leaves the chassis transparent, so the board
+    // shows through it. A JPEG cannot hold that, and what came back instead was a white
+    // sheet around every device the moment the board was pulled back far enough to show
+    // pictures rather than pages. Those are taken as PNG, with the page's own background
+    // left out, and nothing else changes.
+    const framed = await page
+      .evaluate(() => !!(document.body && document.body.hasAttribute('data-bezel')))
+      .catch(() => false);
     const bytes = await page.screenshot({
-      type: 'jpeg',
-      quality: 58,
+      type: framed ? 'png' : 'jpeg',
+      ...(framed ? { omitBackground: true } : { quality: 58 }),
       clip: { x: 0, y: 0, width: w, height: full, scale }
     });
-    return { bytes: Buffer.from(bytes), scale, height: full };
+    return { bytes: Buffer.from(bytes), kind: framed ? 'png' : 'jpg', scale, height: full };
   });
 }
 
@@ -136,17 +164,21 @@ async function lane() {
     const have = readPoster(job.root, job.id, job.want);
     if (have && have.fresh) { job.done({ ok: true, ...have.meta }); return; }
     if (job.ready && !(await job.ready())) { job.done({ ok: false, why: 'the page is not being served yet' }); return; }
-    const { bytes, scale, height } = await capture(job.shot);
-    const files = posterFiles(job.root, job.id);
+    const { bytes, kind, scale, height } = await capture(job.shot);
+    const files = posterFiles(job.root, job.id, kind);
     fs.mkdirSync(files.dir, { recursive: true });
     fs.writeFileSync(files.img, bytes);
+    // The other kind, if this frame used to be one: two pictures of one frame and the
+    // older one is the one nobody asked for.
+    try { fs.unlinkSync(posterFiles(job.root, job.id, kind === 'png' ? 'jpg' : 'png').img); } catch (_) {}
     // The height the picture was really taken at, which is the page's, not the frame's.
     // `readPoster` matches on it, so a frame that then grows to fit asks for its own
     // picture rather than stretching this one.
     const meta = {
       width: job.want.width, height: height || job.want.height, changed: job.want.changed || 0,
       bezel: !!job.want.bezel,
-      scale, at: Date.now()
+      look: job.want.look || '', path: job.want.path || '',
+      kind, scale, at: Date.now()
     };
     fs.writeFileSync(files.meta, JSON.stringify(meta));
     job.done({ ok: true, ...meta });
@@ -176,6 +208,8 @@ export function ensurePoster({ root, id, shot, want, ready }) {
 
 // A frame whose page changed has a poster that is no longer a picture of it.
 export function forgetPoster(boardRoot, id) {
-  const files = posterFiles(boardRoot, id);
-  for (const f of [files.img, files.meta]) { try { fs.unlinkSync(f); } catch (_) {} }
+  const jpg = posterFiles(boardRoot, id, 'jpg');
+  for (const f of [jpg.img, jpg.meta, posterFiles(boardRoot, id, 'png').img]) {
+    try { fs.unlinkSync(f); } catch (_) {}
+  }
 }

@@ -2,7 +2,7 @@
   "name": "design-book",
   "displayName": "Design Book",
   "description": "Your project's screens on one canvas in VS Code: real pages, live, from the repo you are already in.",
-  "version": "0.74.0",
+  "version": "0.75.0",
   "publisher": "rachnalabs",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -51,13 +51,34 @@
         "priority": "default"
       }
     ],
+    "languages": [
+      {
+        "id": "designbook",
+        "aliases": [
+          "Design Book"
+        ],
+        "extensions": [
+          ".designbook",
+          ".design"
+        ],
+        "icon": {
+          "light": "./media/file-light.svg",
+          "dark": "./media/file-dark.svg"
+        }
+      }
+    ],
     "configuration": {
       "title": "Design Book",
       "properties": {
         "designbook.saveHistory": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Keep the board's own history, by committing its files to the branch you are already on as you draw.\n\nOnly the board's own files are ever named: its `.designbook` document, and `pages`, `refs`, `parts`, `gen` and `refs.json` inside its folder. Nothing is staged, checked out, fetched, pushed or rewritten, and going back to an older state is a new commit on top.\n\nTurn it off and the board commits nothing at all. Your work is still saved to disk; it is the commits that stop, so going back is then whatever your own git does. Takes effect when the board's server next starts: run **Design Book: Restart** after changing it."
+          "markdownDescription": "Keep the board's own history, by committing its files to the branch you are already on as you draw.\n\nOnly the board's own files are ever named: its `.designbook` document, and `pages`, `refs`, `parts`, `gen` and `refs.json` inside its folder. Nothing is staged, checked out, fetched or rewritten, and going back to an older state is a new commit on top.\n\nTurn it off and the board commits nothing at all. Your work is still saved to disk; it is the commits that stop, so going back is then whatever your own git does. Takes effect when the board's server next starts: run **Design Book: Restart** after changing it."
+        },
+        "designbook.pushHistory": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Push each of the board's commits to the remote of the branch you are on, so the remote always has what is on the board.\n\nOnly the current branch is sent, to its own upstream, or to a branch of the same name on `origin` when it has none yet. It is never forced, nothing is fetched or merged, and it never asks for a password: when the remote has moved on or wants a login, the push is skipped and the reason is in the board's log, and the next commit tries again.\n\nTurn it off and the board still commits, but keeps those commits local. Needs **Save History** on. Takes effect when the board's server next starts: run **Design Book: Restart** after changing it."
         }
       }
     },
@@ -73,18 +94,12 @@
     "views": {
       "designbook": [
         {
-          "id": "designbook.tree",
-          "name": "Boards"
+          "type": "webview",
+          "id": "designbook.sidebar",
+          "name": "Board"
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "designbook.tree",
-        "contents": "A board is a file.\n[New board](command:designbook.start)\nIt writes a .designbook file for the board and a .designbook folder beside it for everything the board shows. Open that file any time to come back to it.",
-        "when": "!designbook.hasCanvas"
-      }
-    ],
     "commands": [
       {
         "command": "designbook.start",
@@ -179,60 +194,8 @@
       "view/title": [
         {
           "command": "designbook.start",
-          "when": "view == designbook.tree",
+          "when": "view == designbook.sidebar",
           "group": "navigation@1"
-        },
-        {
-          "command": "designbook.refresh",
-          "when": "view == designbook.tree",
-          "group": "navigation@2"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "designbook.newScreen",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "inline@1"
-        },
-        {
-          "command": "designbook.askClaude",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "inline@2"
-        },
-        {
-          "command": "designbook.copyContext",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "1_claude"
-        },
-        {
-          "command": "designbook.openInBrowser",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "2_view"
-        },
-        {
-          "command": "designbook.revealFolder",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "3_folder"
-        },
-        {
-          "command": "designbook.syncTokens",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "4_tokens"
-        },
-        {
-          "command": "designbook.restart",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "5_server"
-        },
-        {
-          "command": "designbook.newScreen",
-          "when": "view == designbook.tree && viewItem == section",
-          "group": "inline"
-        },
-        {
-          "command": "designbook.linkClaude",
-          "when": "view == designbook.tree && viewItem == canvas",
-          "group": "1_claude"
         }
       ]
     }

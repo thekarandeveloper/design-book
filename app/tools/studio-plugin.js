@@ -5,6 +5,7 @@
 // file. Nothing lives in a database, so Claude reads and writes exactly what the editor
 // reads and writes, in the repo it is already working in.
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -16,7 +17,7 @@ import {
   writeExperimentRoute, removeExperimentRoute, experimentState, EXPERIMENT_ROUTE
 } from './preview-route.js';
 import { writeRules, rulesBody } from './rules.js';
-import { shoot, findBrowser } from './export.js';
+import { shoot, findBrowser, shootSection } from './export.js';
 import { check } from './check.js';
 import { readPalette } from './palette.js';
 import { createBoard } from './board.js';
@@ -59,6 +60,112 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   const kindOf = name =>
     IMAGE.test(name) ? 'image' : VIDEO.test(name) ? 'video' : LINK.test(name) ? 'link' : 'file';
   const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'screen';
+
+  // ── more than one board in a folder ──────────────────────────────────────────
+  //
+  // Boards beside one `.designbook` folder share the folder, and that is the point of it:
+  // the moodboard, the parts, the assets, the tokens and the trash are the repo's, not one
+  // board's. Its pages are the exception. They were shared too, so a second board in a
+  // folder came up holding every frame of the first and there was no way to keep a web
+  // board and a phone board in one repo.
+  //
+  // So a page belongs to the board whose file names its folder, `pages/<board>/`, as soon
+  // as there is more than one board beside the folder. A folder with one board keeps
+  // `pages/` flat, which is every board written before this, and the grouping appears by
+  // itself the day a second board is added.
+  // `boardPath()` rather than the board this server was started with: a server started in
+  // a folder before its board file existed finds the board by looking, and it has to group
+  // its pages by the board it found.
+  const BOOK = /\.(designbook|design)$/i;
+  const boardName = () => {
+    const file = boardPath() || '';
+    const base = path.basename(file);
+    // `.designbook` on its own is the folder, not a board called nothing.
+    return base.length > '.designbook'.length && BOOK.test(base) ? file : '';
+  };
+  const boardStem = () => path.basename(boardName()).replace(BOOK, '');
+  const boardsBeside = () => {
+    const file = boardName();
+    if (!file) return [];
+    try {
+      return fs.readdirSync(path.dirname(file)).filter(f => !f.startsWith('.') && BOOK.test(f));
+    } catch (_) { return []; }
+  };
+  // Asked for on every frame, so the readdir behind it is held for a moment. A folder of
+  // boards holds a handful of files, and a board added now shows up a second later.
+  let homeSeen = { at: 0, value: '' };
+  function pagesHome() {
+    const now = Date.now();
+    if (!homeSeen.value || now - homeSeen.at > 2000) {
+      const stem = boardStem();
+      homeSeen = { at: now, value: stem && boardsBeside().length > 1 ? `pages/${stem}` : 'pages' };
+    }
+    return homeSeen.value;
+  }
+  const pagesDir = (...p) => dir(...pagesHome().split('/'), ...p);
+  const pageRel = file => `${pagesHome()}/${file}`;
+  // A poster is a picture of one board's frame, and two boards in a folder can each hold a
+  // page called `01-home`. The cache is keyed by the folder the pages are in rather than by
+  // the board folder, so neither board draws over the other's pictures.
+  const posterRoot = () => (pagesHome() === 'pages' ? studioRoot : pagesDir());
+
+  // What every page on this board looks like besides its own file: the project's tokens and
+  // fonts as the kit is handed them, everything in the board folder a page can import or
+  // show (parts, components, assets, tokens.css), the kit, and the code that compiles and
+  // photographs a page. A picture taken under a different one of these is a picture of a
+  // board that is gone, so a poster carries it and is current only while it still matches.
+  //
+  // The files the board writes about itself (its index, its checks, its rules, the pages
+  // whose own times are checked frame by frame) are left out, or every scan would throw
+  // every picture away.
+  // `assets.json` is a list of the repo's pictures, rewritten by every rescan. It never
+  // changes how a page looks, and while it counted here each rescan threw away every
+  // picture on the board at once: zoom out, and a wall of frames saying they were drawing.
+  const notLook = new Set(['pages', 'refs', 'exports', 'refs.json', 'checks.json', 'studio.json', 'assets.json']);
+  const renderCode = ['astro.js', 'render-page.mjs', 'posters.js'];
+  const stampFiles = (h, root, skip) => {
+    let names = [];
+    try { names = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of names.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (e.name.startsWith('.') || (skip && skip(e.name))) continue;
+      const full = path.join(root, e.name);
+      if (e.isDirectory()) { stampFiles(h, full); continue; }
+      try { const st = fs.statSync(full); h.update(`${full}\0${Math.round(st.mtimeMs)}\0${st.size}\n`); } catch (_) {}
+    }
+  };
+  let lookSeen = { at: 0, value: '' };
+  function posterLook() {
+    const now = Date.now();
+    if (lookSeen.value && now - lookSeen.at < 1000) return lookSeen.value;
+    const h = crypto.createHash('sha1');
+    h.update(astro.tokens || '');
+    stampFiles(h, studioRoot, name => notLook.has(name) || /^CLAUDE.*\.md$/.test(name));
+    stampFiles(h, path.join(astro.appDir, 'astro-kit'));
+    for (const f of renderCode.map(name => path.join(astro.appDir, 'tools', name))) {
+      try { const st = fs.statSync(f); h.update(`${f}\0${Math.round(st.mtimeMs)}\n`); } catch (_) {}
+    }
+    lookSeen = { at: now, value: h.digest('hex').slice(0, 16) };
+    return lookSeen.value;
+  }
+  // Whether a picture is of the frame as it is now: the same look, and its own file the
+  // one it was taken of. Anything else is not shown and not reported; the frame asks for
+  // a new one instead.
+  function posterCurrent(meta, changed) {
+    if (!meta || meta.look !== posterLook()) return false;
+    let now = changed;
+    // A live page has no file of its own (`changed` is 0 and `path` is its route, such as
+    // `/about`): reading `/about` off the disk failed, every web picture counted as stale,
+    // and the board asked for it again on every redraw and showed none of them.
+    if (now === undefined && meta.path && meta.changed) {
+      try { now = Math.round(fs.statSync(meta.path).mtimeMs); } catch (_) { return false; }
+    }
+    return !now || meta.changed === now;
+  }
+  // What Claude is told about this board. One board in a folder keeps `CLAUDE.md`, the
+  // name every repo already points at. More than one and each board gets its own file,
+  // because both servers write this on every scan and the two boards were taking turns
+  // overwriting it with each other's frames.
+  const rulesPath = () => dir(pagesHome() === 'pages' ? 'CLAUDE.md' : `CLAUDE-${boardStem()}.md`);
 
   // The board document and its sections live in their own file: it is the one thing
   // here that is a format rather than a mechanism.
@@ -111,9 +218,26 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     };
   }
 
+  // The project this board is about: where its design system, its components and its
+  // fonts are read from.
+  //
+  // Usually the folder the board file sits in, because a board lives in the repo it draws.
+  // A board can also sit outside that repo, which is how one board covers two apps: a
+  // phone board beside the iOS folder and the Android one, shared by both. Such a board
+  // says where the project is in its own `project` field, a path from the board file.
+  //
+  // It matters more than it looks. A board with no project under it reads no tokens at
+  // all, and every screen on it comes out in the kit's fallback blue while looking
+  // entirely deliberate.
+  const declaredProject = () => {
+    const told = config().project;
+    if (!told) return '';
+    const at = path.resolve(path.dirname(boardPath() || studioRoot), String(told));
+    return fs.existsSync(at) ? at : '';
+  };
   const projectRoot = () => {
     const cfg = liveConfig();
-    return cfg ? cfg.cwd : repoRoot;
+    return cfg ? cfg.cwd : (declaredProject() || repoRoot);
   };
 
   // Walking a project costs a tree walk, and the canvas asks on every view change.
@@ -150,9 +274,9 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
       return [...by.values()].sort((x, y) => y.count - x.count);
     };
     const out = { colours: [], fonts: [], svgFiles: [], files: 0 };
-    for (const where of ['pages', 'parts']) {
+    for (const where of [pagesDir(), dir('parts')]) {
       let read;
-      try { read = readPalette(dir(where)); } catch (_) { continue; }
+      try { read = readPalette(where); } catch (_) { continue; }
       out.colours = merge(out.colours, read.colours);
       out.fonts = merge(out.fonts, read.fonts);
       out.svgFiles = [...out.svgFiles, ...read.svgFiles];
@@ -230,16 +354,16 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // board's own address. Its id keeps the `exp:` it has always had, so a board written before
   // this still points at the same frames.
   function astroPages() {
-    return list(dir('pages'), /\.astro$/).map(file => {
+    return list(pagesDir(), /\.astro$/).map(file => {
       const id = file.replace(/\.astro$/, '');
-      const meta = astroPageMeta(dir('pages', file));
+      const meta = astroPageMeta(pagesDir(file));
       return {
         id: 'exp:' + id,
         kind: 'astro',
         source: 'canvas',
-        file: `pages/${file}`,
-        sourceFile: `pages/${file}`,
-        url: astro.urlFor(`pages/${file}`),
+        file: pageRel(file),
+        sourceFile: pageRel(file),
+        url: astro.urlFor(pageRel(file)),
         title: meta.title || id.replace(/[-_]/g, ' '),
         frame: { width: Number(meta.width) || 393, height: Number(meta.height) || 852 },
         // How much of that frame is the device, so a frame can be shown without it.
@@ -286,14 +410,14 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // mocking screens in HTML should not have to convert anything to be seen.
   function listPages() {
     const out = [];
-    for (const file of list(dir('pages'), /\.json$/)) {
-      const doc = readJson(dir('pages', file), {});
+    for (const file of list(pagesDir(), /\.json$/)) {
+      const doc = readJson(pagesDir(file), {});
       const id = file.replace(/\.json$/, '');
       out.push({
         id,
         kind: 'puck',
         source: 'canvas',
-        file: `pages/${file}`,
+        file: pageRel(file),
         title: doc.title || id,
         frame: doc.frame || { width: 390, height: 844 },
         group: doc.group || '',
@@ -301,16 +425,16 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
         y: typeof doc.y === 'number' ? doc.y : null
       });
     }
-    for (const file of list(dir('pages'), /\.html$/)) {
+    for (const file of list(pagesDir(), /\.html$/)) {
       const id = file.replace(/\.html$/, '');
-      const meta = htmlMeta(dir('pages', file));
+      const meta = htmlMeta(pagesDir(file));
       if (meta.stub) continue;
       out.push({
         id: 'canvas:' + file,
         kind: 'html',
         source: 'canvas',
-        file: `pages/${file}`,
-        url: `/@studio/pages/${encodeURIComponent(file)}`,
+        file: pageRel(file),
+        url: `/@studio/${pageRel(file).split('/').map(encodeURIComponent).join('/')}`,
         title: meta.title || id.replace(/[-_]/g, ' '),
         frame: { width: Number(meta.width) || 390, height: Number(meta.height) || 844 },
         // A frame made at a chosen size keeps it, and what does not fit is cropped:
@@ -625,7 +749,7 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // in the folder.
   function nextSerial() {
     let top = 0;
-    for (const f of list(dir('pages'), /\.(astro|html)$/)) {
+    for (const f of list(pagesDir(), /\.(astro|html)$/)) {
       const m = /^(\d+)-/.exec(f);
       if (m) top = Math.max(top, Number(m[1]));
     }
@@ -652,12 +776,12 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     clean = bare;
     let next = `${serial}-${slug(bare)}.${ext}`;
     let n = 2;
-    while (next !== was && fs.existsSync(dir('pages', next))) {
+    while (next !== was && fs.existsSync(pagesDir(next))) {
       next = `${serial}-${slug(bare)}-${n++}.${ext}`;
     }
 
     let text = '';
-    try { text = fs.readFileSync(dir('pages', was), 'utf8'); } catch (_) { return { error: 'cannot read it' }; }
+    try { text = fs.readFileSync(pagesDir(was), 'utf8'); } catch (_) { return { error: 'cannot read it' }; }
     // Where the name really is. An Astro page's name is the `title` on its `<Screen>`
     // tag, which is what the board reads back; it used to be looked for in a
     // `// design: title=` header that these pages have not had for a long time, so a
@@ -676,9 +800,9 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     } else {
       text = text.replace(/<title>[^<]*<\/title>/i, `<title>${clean.replace(/</g, '&lt;')}</title>`);
     }
-    fs.writeFileSync(dir('pages', was), text);
+    fs.writeFileSync(pagesDir(was), text);
     if (next !== was) {
-      fs.renameSync(dir('pages', was), dir('pages', next));
+      fs.renameSync(pagesDir(was), pagesDir(next));
       // The old name is gone because the board renamed it: that is a deliberate removal.
       if (history) history.touched();
     }
@@ -696,7 +820,7 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
       }
       writeBoard(doc);
     }
-    return { ok: true, id: newId, file: `pages/${next}`, title: clean };
+    return { ok: true, id: newId, file: pageRel(next), title: clean };
   }
 
   // What a new frame starts as.
@@ -844,7 +968,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
     }
     L.push(briefBody());
     L.push('');
-    L.push('The same text is in `.designbook/CLAUDE.md`, rewritten whenever the project changes.');
+    L.push(`The same text is in \`.designbook/${path.basename(rulesPath())}\`, rewritten whenever the project changes.`);
     return L.join('\n');
   }
 
@@ -960,7 +1084,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             ? groupTokens(readCustomProperties(path.join(root, styles[0].file)))
             : null;
           const pages = listPages();
-          writeRules(dir('CLAUDE.md'), rulesBody({
+          writeRules(rulesPath(), rulesBody({
             palette: paletteFor(root),
             boardUses: boardPalette(),
             native: nativeFor(root),
@@ -968,6 +1092,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             board: boardPath(),
             live: live && live.url ? { url: live.url, command: liveConfig().command } : null,
             pages,
+            pagesHome: pagesHome(),
             sections: listSections(pages),
             refs: listRefs(),
             parts: listParts(),
@@ -1113,11 +1238,12 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // re-probe every route and tell every window that something changed, several times
       // a second, for as long as it was open. It was the slowest thing here and the
       // reason frames would not sit still.
-      const mine = file => file === dir('studio.json') || file === dir('CLAUDE.md')
+      const mine = file => file === dir('studio.json') || file === rulesPath() || file === dir('CLAUDE.md')
         || file === dir('checks.json') || file === dir('.port');
 
-      // Every change to the board, committed to the branch you are on. Local only: it
-      // fetches nothing and pushes nothing, and only ever names the board's own files.
+      // Every change to the board, committed to the branch you are on and pushed to that
+      // branch's remote. It fetches nothing, never forces, and only ever names the board's
+      // own files.
       history = createHistory({
         boardFile: boardPath(),
         studioRoot,
@@ -1125,7 +1251,9 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
         debounce: Number(process.env.STUDIO_HISTORY_DEBOUNCE) || 4000,
         // The editor's `designbook.saveHistory`, handed over when this server was started.
         // Unset means on, so a board run straight from the command line behaves as before.
-        saving: process.env.STUDIO_HISTORY !== 'off'
+        saving: process.env.STUDIO_HISTORY !== 'off',
+        // The editor's `designbook.pushHistory`. Unset means on.
+        pushing: process.env.STUDIO_PUSH !== 'off'
       });
       history.onChange(s => { try { server.ws.send({ type: 'custom', event: 'studio:history', data: s }); } catch (_) {} });
       server.httpServer && server.httpServer.on('close', () => history.stop());
@@ -1162,7 +1290,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // picture asks for one.
       const staleFrames = file => {
         for (const id of framesFrom(file)) {
-          forgetPoster(studioRoot, id);
+          forgetPoster(posterRoot(), id);
           checkSoon(id);
         }
       };
@@ -1486,9 +1614,16 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // frame has changed since), and answers when it is done, so the board asks once
           // and then fetches. Drawing is queued, newest ask first, one page at a time.
           if (route === '/poster' && req.method === 'GET' && q.get('page')) {
-            const have = readPoster(studioRoot, q.get('page'));
-            if (!have) { res.writeHead(404, JSONH); return res.end('{}'); }
-            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+            const have = readPoster(posterRoot(), q.get('page'));
+            // `stale` takes the last picture even when the page has moved on since: a
+            // frame being drawn again shows how it looked a moment ago, under a shimmer,
+            // rather than an empty card.
+            const old = q.get('stale') === '1';
+            if (!have || (!old && !posterCurrent(have.meta))) { res.writeHead(404, JSONH); return res.end('{}'); }
+            res.writeHead(200, {
+              'Content-Type': have.kind === 'png' ? 'image/png' : 'image/jpeg',
+              'Cache-Control': 'no-store'
+            });
             return res.end(fs.readFileSync(have.file));
           }
           if (route === '/poster' && req.method === 'POST') {
@@ -1498,9 +1633,12 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const url = found.url.startsWith('http')
               ? found.url
               : `http://${req.headers.host || 'localhost:' + servePort}${found.url}`;
-            if (again) forgetPoster(studioRoot, id);
-            const want = { width: found.frame.width, height: found.frame.height, changed: found.changed || 0, bezel: found.bezel !== false };
-            const have = readPoster(studioRoot, id, want);
+            if (again) forgetPoster(posterRoot(), id);
+            const want = {
+              width: found.frame.width, height: found.frame.height, changed: found.changed || 0,
+              bezel: found.bezel !== false, look: posterLook(), path: found.path || ''
+            };
+            const have = readPoster(posterRoot(), id, want);
             if (have && have.fresh) return send({ ok: true, ...have.meta });
 
             // Answered at once, and told over the socket when it is drawn. A browser keeps six
@@ -1508,7 +1646,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             // pictures that each take seconds would hold every one of them, with everything
             // else the board asks for waiting behind.
             ensurePoster({
-              root: studioRoot,
+              root: posterRoot(),
               id,
               shot: { url, width: found.frame.width, height: found.frame.height },
               want,
@@ -1554,10 +1692,18 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               // only if there is one, and draws one if there is not.
               pages: pages.map(p => {
                 if (!p.url) return p;
-                const have = readPoster(studioRoot, p.id);
-                return have ? { ...p, poster: have.meta.at } : p;
+                const have = readPoster(posterRoot(), p.id);
+                // The file as well, so the editor's sidebar can show the picture straight
+                // from disk rather than asking for it again every time its list is drawn.
+                if (!have) return p;
+                return posterCurrent(have.meta, p.changed || 0)
+                  ? { ...p, poster: have.meta.at, posterFile: have.file }
+                  // Out of date but there: the last look, shown while the new one is drawn.
+                  : { ...p, lastLook: have.meta.at || 1, lastLookFile: have.file };
               }),
               sections: listSections(pages).map(({ id, name, frames }) => ({ id, name, frames })),
+              // Sections side by side ('across', the default) or one under another ('down').
+              arrange: readBoard().arrange === 'down' ? 'down' : 'across',
               refs: listRefs().length,
               live: {
                 configured: !!liveConfig(),
@@ -1574,6 +1720,42 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // matching lines come back with it, so a word from a headline finds the screen
           // it is on. Reading is capped on every side, because this runs on every
           // keystroke.
+          // The sentence a word was found in, or nothing.
+          //
+          // What is searched is the page's own file, because that is where its copy is:
+          // in this codebase a screen's words are props and strings, not text between
+          // tags, so stripping the markup would throw the copy away with it. So the line
+          // is broken into the pieces a person could read, the quoted strings and the
+          // text between tags, and a piece is only an answer if it reads as a sentence
+          // rather than as code: no tags, no braces, no addresses, no data, and a space
+          // in it somewhere.
+          const sentenceIn = (line, needle) => {
+            // A note to whoever is reading the file is not something anybody sees on the
+            // screen. These pages carry long comments describing the design, and every
+            // one of them would answer every search.
+            if (/^\s*(\/\/|\/\*|\*|<!--|#\s)/.test(line)) return '';
+            // What a person could read on the screen is either inside quotes, where a
+            // prop and a string keep their copy, or between tags, where markup keeps
+            // it. A line that is neither is code, however much it reads like English.
+            const pieces = [];
+            const quoted = line.match(/'[^']{2,200}'|"[^"]{2,200}"|`[^`]{2,200}`/g) || [];
+            for (const piece of quoted) pieces.push(piece.slice(1, -1));
+            if (/<[^>]*>/.test(line)) for (const piece of line.split(/<[^>]*>/)) pieces.push(piece);
+            const reads = piece => {
+              const t = String(piece).trim();
+              if (t.length < 3 || !t.toLowerCase().includes(needle)) return false;
+              if (!/\s/.test(t)) return false;                       // one token is a name, not a sentence
+              if (/[<>{};]|\$\{|=>|:\/\/|data:|var\(|--|\*\/|\/\*|\bconst\b|\bimport\b|\bclass=|\bsrc=/.test(t)) return false;
+              if (!/[A-Za-z]{2}/.test(t)) return false;
+              // Mostly letters and the marks that go with them, rather than symbols.
+              const letters = (t.match(/[A-Za-z0-9 ,.'’!?%:;()\-—–]/g) || []).length;
+              return letters / t.length > 0.9;
+            };
+            const found = pieces.map(x => String(x).trim()).filter(reads);
+            if (!found.length) return '';
+            return found.sort((a, b) => b.length - a.length)[0].replace(/\s+/g, ' ').slice(0, 120);
+          };
+
           if (route === '/find') {
             const asked = String(q.get('q') || '').trim();
             if (asked.length < 2) return send({ titles: [], inside: [] });
@@ -1603,9 +1785,25 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
 
               const hits = [];
               const lines = text.split('\n');
+              // A note that runs over ten lines is a note on every one of them, and only
+              // the first starts with a slash, so where the file is is tracked as it is
+              // read rather than guessed at line by line.
+              let noting = false;
               for (let i = 0; i < lines.length && hits.length < 3; i++) {
+                const opens = lines[i].lastIndexOf('/*');
+                const closes = lines[i].lastIndexOf('*/');
+                const wasNoting = noting;
+                if (opens > closes) noting = true;
+                else if (closes > opens) noting = false;
+                if (wasNoting) continue;
                 if (!lines[i].toLowerCase().includes(needle)) continue;
-                hits.push({ line: i + 1, text: lines[i].trim().slice(0, 120) });
+                // Only what somebody would read on the screen. A page is a file, so the
+                // word is as likely to be in a class name, an import, a colour or a
+                // base64 image as in the copy, and a line of markup handed back as the
+                // answer tells you nothing about the design.
+                const said = sentenceIn(lines[i], needle);
+                if (!said) continue;
+                hits.push({ line: i + 1, text: said });
               }
               if (hits.length) {
                 inside.push({ id: page.id, title: page.title, where: rel, named: named.has(page.id), hits });
@@ -1628,7 +1826,11 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               const found = await measureHeight({
                 url: full,
                 width: Number(asked.width) || 1440,
-                viewport: Number(asked.viewport) || 900
+                viewport: Number(asked.viewport) || 900,
+                // Each height on the way, so the frame grows while the page loads.
+                onHeight: asked.id
+                  ? height => server.ws.send({ type: 'custom', event: 'studio:measure', data: { id: String(asked.id), height } })
+                  : null
               });
               return send(found);
             } catch (err) {
@@ -1683,7 +1885,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           }
 
           if (route === '/page' && q.get('page')) {
-            const file = dir('pages', q.get('page') + '.json');
+            const file = pagesDir(q.get('page') + '.json');
             if (req.method === 'GET') {
               const doc = readJson(file, null);
               return doc ? send(doc) : send({ error: 'no such screen' }, 404);
@@ -1719,10 +1921,10 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const id = `${serial}-${slug(title)}`;
             let file = `${id}.${ext}`;
             let n = 2;
-            while (fs.existsSync(dir('pages', file))) file = `${id}-${n++}.${ext}`;
-            fs.mkdirSync(dir('pages'), { recursive: true });
+            while (fs.existsSync(pagesDir(file))) file = `${id}-${n++}.${ext}`;
+            fs.mkdirSync(pagesDir(), { recursive: true });
             fs.writeFileSync(
-              dir('pages', file),
+              pagesDir(file),
               asAstro ? blankAstro(named, w, h, grow) : blankHtml(named, w, h, grow)
             );
 
@@ -1750,7 +1952,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             }
             doc.sections = bands;
             writeBoard(doc);
-            return send({ ok: true, id: frameId, file: `pages/${file}`, width: w, height: h });
+            return send({ ok: true, id: frameId, file: pageRel(file), width: w, height: h });
           }
 
           // A frame as a picture, for anything that leaves the board: a post, a slide, a
@@ -1926,6 +2128,42 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             }
           }
 
+          // A whole section at once: its screens in the board's order, as one PDF, one
+          // picture of the section, or a folder with a picture of each.
+          if (route === '/export/section' && req.method === 'POST') {
+            const asked = await body();
+            const pages = listPages();
+            const band = listSections(pages).find(b => b.id === asked.section);
+            if (!band) return send({ error: 'no such section' }, 404);
+            const host = `http://${req.headers.host || 'localhost:' + servePort}`;
+            const frames = band.frames
+              .map(id => pages.find(p => p.id === id))
+              .filter(p => p && p.url)
+              .map(p => ({
+                url: p.url.startsWith('http') ? p.url : host + p.url,
+                // The frame's own size, the same as exporting one frame: a board page
+                // draws its device itself, and shot at the bare screen size it was cut off.
+                width: p.frame.width,
+                height: p.frame.height,
+                title: p.title
+              }));
+            try {
+              const made = await shootSection({
+                frames,
+                dir: exportsDir(),
+                name: slug(band.name) || 'section',
+                kind: asked.kind,
+                format: asked.format,
+                scale: asked.scale,
+                background: asked.background,
+                dark: asked.dark !== false
+              });
+              return send({ ok: true, ...made });
+            } catch (err) {
+              return send({ error: err.message }, 500);
+            }
+          }
+
           if (route === '/export/can') {
             return send({ browser: findBrowser() });
           }
@@ -1934,7 +2172,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const { title } = await body();
             if (!title) return send({ error: 'a title is needed' }, 400);
             const id = slug(title);
-            const file = dir('pages', id + '.json');
+            const file = pagesDir(id + '.json');
             if (!fs.existsSync(file)) writeJson(file, emptyPage(title));
             return send({ ok: true, id });
           }
@@ -1973,6 +2211,17 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             // not hand it back as a reason to measure the frame again.
             ownSave = textOf(boardPath());
             return send({ ok: true });
+          }
+
+          // How the sections sit on the board: side by side or one under another. A choice
+          // about the whole board, kept in the board file so it looks the same for everyone.
+          if (route === '/arrange' && req.method === 'PUT') {
+            const { arrange } = await body();
+            const doc = readBoard();
+            doc.arrange = arrange === 'down' ? 'down' : 'across';
+            writeBoard(doc);
+            ownSave = textOf(boardPath());
+            return send({ ok: true, arrange: doc.arrange });
           }
 
           if (route === '/sections') {
@@ -2114,6 +2363,14 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // A screen the repo already had is served from where it is, so its own relative
       // stylesheets and images keep working without being copied anywhere.
       server.middlewares.use('/@repo', serveFrom(repoRoot));
+      // And from the project the board is about, when that is somewhere else: a board kept
+      // in a shared design folder names its app with `project`, and the setup pass lists
+      // that app's pictures by their place in it. Without this every one of them was a
+      // broken tile on the moodboard.
+      server.middlewares.use('/@repo', (req, res, next) => {
+        const project = projectRoot();
+        return project && project !== repoRoot ? serveFrom(project)(req, res, next) : next();
+      });
 
       // The browser kept alive for measuring goes when this server does.
       server.httpServer && server.httpServer.on('close', () => { stopMeasuring(); });

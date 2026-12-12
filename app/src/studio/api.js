@@ -29,7 +29,13 @@ export const find = q => json(`/__api/find?q=${encodeURIComponent(q)}`);
 // How tall a frame's page really is, drawn and measured in a real browser. The board
 // cannot measure a live page itself: it is another address, and a copy of it served from
 // here never finishes drawing itself.
-export const measurePage = (url, width, viewport) => send('/__api/measure', 'POST', { url, width, viewport });
+export const measurePage = (url, width, viewport, id) => send('/__api/measure', 'POST', { url, width, viewport, id });
+// Each height a page reaches while it is being measured, so a frame can grow as it loads.
+export function onMeasure(handler) {
+  if (!import.meta.hot) return () => {};
+  import.meta.hot.on('studio:measure', handler);
+  return () => import.meta.hot.off('studio:measure', handler);
+}
 // A frame's picture, drawn once by the headless browser and kept on disk: what a frame
 // shows while it is too small to run, or has not finished loading. `again` throws away the
 // old one first. Answers when it is drawn, or says why it cannot be yet.
@@ -56,11 +62,17 @@ export function onPoster(handler) {
 export const checkFrame = page => send('/__api/check', 'POST', { page });
 export const deleteFrame = page => send('/__api/frame/delete', 'POST', { page });
 export const exportFrame = (page, options) => send('/__api/export', 'POST', { page, ...options });
+// A whole section: `kind` is 'pdf', 'sheet' (one picture) or 'images' (a folder).
+export const exportSection = (section, options) =>
+  fetch('/__api/export/section', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section, ...options }) })
+    .then(r => r.json());
 export const canExport = () => json('/__api/export/can');
 export const putPositions = frames => send('/__api/positions', 'PUT', { frames });
 // The sections of the board, in order, each with the frames it holds in order.
 export const getSections = () => json('/__api/sections').then(r => r.sections);
 export const putSections = sections => send('/__api/sections', 'PUT', { sections });
+// Sections side by side ('across') or one under another ('down').
+export const putArrange = arrange => send('/__api/arrange', 'PUT', { arrange });
 // One frame to another section, or to another place in its own. `after` is a frame to
 // land behind, `to` a place counted from the left, or 'start' or 'end'.
 export const moveFrame = (page, where) => send('/__api/frame/move', 'POST', { page, ...where });

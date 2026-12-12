@@ -3,8 +3,8 @@ import { Render } from '@puckeditor/core';
 import { puckConfig } from 'virtual:studio-catalog';
 import { Board } from './Board.jsx';
 import { useTier } from './awake.js';
-import { getPage, putPositions, putSections, isReady, measurePage, ensurePoster, onPoster, renameFrame, deleteFrame, checkFrame, getStudio, onStudioChanged } from './api.js';
-import { ExportDialog } from './ExportDialog.jsx';
+import { getPage, putPositions, putSections, putArrange, isReady, measurePage, onMeasure, ensurePoster, onPoster, renameFrame, deleteFrame, checkFrame, getStudio, onStudioChanged } from './api.js';
+import { ExportDialog, SectionExportDialog } from './ExportDialog.jsx';
 import { Setup } from './Setup.jsx';
 
 // Every screen on one board.
@@ -17,12 +17,18 @@ import { Setup } from './Setup.jsx';
 // are the board's business and are kept in the `.designbook` file beside the folder, so the
 // board is the same board on any machine that opens it.
 
-const GAP = 88;      // between frames in a line
-const HEADER = 112;  // under a section's line, before its frames start
-const PAD = 240;     // under the frames, where the next section's name sits
-// Air between sections. At nothing, one section ended where the next began and the two
-// read as one long wall; the gap is what makes a section look like a section.
-const BETWEEN = 140;
+const GAP = 132;     // between frames in a line
+// What a section's box leaves around the frames inside it, on all four sides. A box that
+// touches the work reads as a crop of it rather than as something holding it, and a row
+// of screens with no air round them reads as one wall rather than as five screens.
+const PAD = 120;
+// The narrowest a box is drawn, however little is in it. An empty section is still
+// somewhere a frame can be dropped, so it has to be a target you can aim at.
+const MIN_SECTION = 760;
+// Air between one section's box and the next, where the next one's name sits. A name is
+// drawn on screen rather than in the world, so the gap has to be wide enough that there
+// is still a name's worth of it at the zoom a whole board is read at.
+const BETWEEN = 320;
 
 // A frame is left alone for this long after it has been measured, even if its own file
 // is saved again: a spell of work on a page is many saves, and measuring is a real page
@@ -61,6 +67,12 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
   const [docs, setDocs] = useState({});
   const [edits, setEdits] = useState({});
   const [bands, setBands] = useState(initial?.sections || []);
+  const [arrange, setArrange] = useState(initial?.arrange || 'across');
+  useEffect(() => { if (studio?.arrange) setArrange(studio.arrange); }, [studio?.arrange]);
+  const onArrange = useCallback(next => {
+    setArrange(next);
+    putArrange(next).catch(() => {});
+  }, []);
   const [measuring, setMeasuring] = useState(null);
   // Which frames scroll sideways, and by how much. A screen scrolls down and that is what
   // it is for; a screen that scrolls across has something wider than the screen, and that
@@ -83,6 +95,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
   }, []);
   const [note, setNote] = useState({});
   const [exporting, setExporting] = useState(null);
+  const [exportingSection, setExportingSection] = useState(null); // { section, kind }
   const saveTimer = useRef(null);
 
   // A word on the frame itself, so an action that happened somewhere else says so where
@@ -262,7 +275,18 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
   useEffect(() => {
     if (!measuring) return;
     let alive = true;
-    measurePage(measuring.url, measuring.width, measuring.viewport)
+    // The frame grows while the page loads: each taller height the server reaches is
+    // shown at once, unsaved, and only the last one is written down. A frame whose
+    // height somebody chose is left alone.
+    let shown = measuring.was || 0;
+    const off = measuring.keepHeight ? () => {} : onMeasure(({ id, height }) => {
+      if (!alive || id !== measuring.id) return;
+      const next = Math.ceil(height) + 8;
+      if (next <= shown) return;
+      shown = next;
+      onResize(measuring.id, measuring.width, next, false, measuring.fit);
+    });
+    measurePage(measuring.url, measuring.width, measuring.viewport, measuring.id)
       .then(answer => {
         if (!alive || !answer || !answer.height) return;
         setSideways(was => {
@@ -283,17 +307,22 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
         // All but the same height as last time is nothing to write down: the frame is
         // already that tall to look at, and writing it would move every frame under it
         // for nothing.
-        if (!worth(height, measuring.was)) return;
+        if (!worth(height, measuring.was)) {
+          // Grown on the way past a height that turned out to be no different: back.
+          if (shown !== (measuring.was || 0)) onResize(measuring.id, measuring.width, measuring.was, false, measuring.fit);
+          return;
+        }
         onResize(measuring.id, measuring.width, height, true, measuring.fit);
       })
       .catch(() => {})
       .finally(() => {
         // From when it finished, not from when it started: the half minute is quiet
         // time for the board, and a cold page can take most of a minute to answer.
-        measured.current.set(measuring.id, Date.now());
+        measured.current.set(measuring.id, { at: Date.now(), file: measured.current.get(measuring.id)?.file || 0 });
+        off();
         if (alive) setMeasuring(null);
       });
-    return () => { alive = false; };
+    return () => { alive = false; off(); };
   }, [measuring, onResize]);
 
   const pages = (studio?.pages || []).map(p => {
@@ -366,6 +395,19 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     saveBands(bands.map(b => (b.id === id ? { ...b, name: clean } : b)));
   };
 
+  // Sections are a list, so their order is something a person decides. One step at a
+  // time, up or down, with whatever is in the section going with it: the order on the
+  // board is the order in the .designbook file, and that is the order it is read in.
+  const onMoveSection = (id, step) => {
+    const i = bands.findIndex(b => b.id === id);
+    const to = i + step;
+    if (i < 0 || to < 0 || to >= bands.length) return;
+    const next = [...bands];
+    const [moved] = next.splice(i, 1);
+    next.splice(to, 0, moved);
+    saveBands(next);
+  };
+
   // A section is a grouping, never a container that can take frames with it: whatever is
   // in it moves to the section above, or to the one below when it was the first.
   const onRemoveSection = id => {
@@ -410,7 +452,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     }
   }, [studio, say, reload]);
 
-  const placed = layout(bands, byId);
+  const placed = layout(bands, byId, arrange);
 
   const frames = placed.frames.map(({ page, section, x, y }) => ({
     section,
@@ -484,10 +526,13 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
       <Board
         frames={frames}
         bands={placed.bands}
+        arrange={arrange}
+        onArrange={onArrange}
         onPosters={ids => ids.forEach(id => ensurePoster(id, true).catch(() => {}))}
         onDrop={onDrop}
         onAddSection={onAddSection}
         onRenameSection={onRenameSection}
+        onMoveSection={onMoveSection}
         onRemoveSection={onRemoveSection}
         onResize={onResize}
         onFit={onFit}
@@ -498,6 +543,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
         onSection={onSection}
         onRename={onRename}
         onDelete={onDelete}
+        onExportSection={(section, kind) => setExportingSection({ section, kind })}
         onCheck={onCheck}
         onSay={say}
         onCopy={(id, text) => {
@@ -524,6 +570,15 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
           onDone={res => { ask({ type: 'reveal', file: res.file }); say(exporting.id, 'exported'); }}
         />
       ) : null}
+      {exportingSection ? (
+        <SectionExportDialog
+          section={exportingSection.section}
+          kind={exportingSection.kind}
+          count={(placed.bands.find(b => b.id === exportingSection.section.id) || {}).count || 0}
+          onClose={() => setExportingSection(null)}
+          onDone={res => ask({ type: 'reveal', file: res.file })}
+        />
+      ) : null}
 
     </>
   );
@@ -543,10 +598,15 @@ const dirOf = file => {
 // Sections down the board, frames in a line across each one.
 //
 // A section is laid out, not drawn: its frames are placed left to right in the order the
-// .designbook file lists them, and the band is whatever size that comes to. So there is one
+// .designbook file lists them, and the box is whatever size that comes to. So there is one
 // place a frame can be, the order is a list a person can read, and nothing drifts into a
 // corner of an infinite plane where it is never seen again.
-function layout(bands, byId) {
+//
+// The box wraps its own frames and nothing else. It used to be a band the full width of
+// the board, which meant every section was the same width as the widest one and the
+// board read as a stack of stripes rather than as a few pieces of work with names on
+// them.
+function layout(bands, byId, arrange = 'across') {
   const lines = bands.map(band => {
     const pages = (band.frames || []).map(id => byId[id]).filter(Boolean);
     let x = 0;
@@ -562,30 +622,37 @@ function layout(bands, byId) {
     return { band, placed, content: Math.max(0, x - GAP), tall: Math.max(tall, 200) };
   });
 
-  // Every band is as wide as the widest one, so an empty section is still a target you
-  // can drop onto rather than a thin strip to aim at.
-  const widest = Math.max(560, ...lines.map(l => l.content));
-  // A board nobody has split is not drawn as a section. One band with its box and its
-  // title around everything would be a frame around the whole wall, which says nothing.
+  // A board nobody has split is not drawn as a section. One box with a title around
+  // everything would be a frame around the whole wall, which says nothing.
   const chrome = lines.length > 1;
-  const head = chrome ? HEADER : 0;
+  const pad = chrome ? PAD : 0;
   const out = { bands: [], frames: [] };
+  // Side by side: every box starts at the same top, so the names run along one line.
+  // One under another: every box starts at the same left edge.
+  const across = arrange !== 'down';
   let y = 0;
+  let left = 0;
   for (const line of lines) {
-    const top = y + head;
-    for (const { page, x } of line.placed) out.frames.push({ page, section: line.band.id, x, y: top });
+    const top = y + pad;
+    const width = Math.max(chrome ? MIN_SECTION : 0, line.content + pad * 2);
+    for (const { page, x } of line.placed) out.frames.push({ page, section: line.band.id, x: left + x + pad, y: top });
     out.bands.push({
       id: line.band.id,
       name: line.band.name,
       count: line.placed.length,
-      odd: out.bands.length % 2 === 1,
       chrome,
-      x: -PAD,
+      // What the box leaves around its frames, so the board can draw a drop slot where
+      // a frame would really sit rather than where the box begins.
+      inset: pad,
+      // Every box starts at the same left edge, so the names run down one line and the
+      // board reads as a column of sections however wide each one happens to be.
+      x: left,
       y,
-      width: widest + PAD * 2,
-      height: head + line.tall + (chrome ? PAD : 0)
+      width,
+      height: line.tall + pad * 2
     });
-    y += head + line.tall + (chrome ? PAD + BETWEEN : BETWEEN);
+    if (across) left += width + BETWEEN;
+    else y += line.tall + pad * 2 + BETWEEN;
   }
   return out;
 }
@@ -738,6 +805,20 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
   // and a card that says what is happening if it does not.
   const pictured = pic === 'yes';
   const card = near && (working || (!loaded && !pictured));
+  // The last look of this frame, from before the page changed. Shown under the waiting
+  // state so the board keeps its designs while they are drawn again, instead of a wall of
+  // empty cards on every zoom out.
+  const [lastOk, setLastOk] = useState(true);
+  const showLast = card && !working && !!page.lastLook && lastOk;
+  // No picture at all, not even an old one: the page itself, running, until its picture
+  // is drawn. A frame always shows the real work, never a stand-in for it. Only frames in
+  // view do this, and only until their picture lands.
+  const [previewed, setPreviewed] = useState(false);
+  const wantsPreview = card && !working && !running && !!page.url && !showLast && pic === 'no';
+  // Two at a time. Each one is the whole live app running in a frame, and a board of
+  // frames with no pictures yet started all of them at once and froze while they loaded.
+  // The rest wait their turn, and a turn ends when the picture lands.
+  const preview = usePreviewTurn(page.id, wantsPreview && near);
 
   return (
     <div ref={ref} className="st-screen" data-frame={page.id} style={{ width, height }}>
@@ -755,6 +836,16 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
             onLoad={() => setDrawn(true)}
           />
         : null}
+      {preview
+        ? <iframe
+            className="st-preview"
+            src={page.url}
+            title={page.title}
+            tabIndex={-1}
+            scrolling="no"
+            onLoad={() => setPreviewed(true)}
+          />
+        : null}
       {near && !page.url ? children : null}
       {wantPicture && pic !== 'no'
         ? <img
@@ -767,9 +858,20 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
             onError={() => setPic('no')}
           />
         : null}
+      {showLast
+        ? <img
+            className="st-poster st-poster--last"
+            src={`/__api/poster?page=${encodeURIComponent(page.id)}&stale=1&v=${page.lastLook}`}
+            alt=""
+            draggable={false}
+            decoding="async"
+            onError={() => setLastOk(false)}
+          />
+        : null}
       {scanning ? <Scanning /> : null}
       {card ? (
         <Coming
+          over={showLast || (preview && previewed)}
           title={page.title}
           working={working}
           picture={!running && !working}
@@ -780,6 +882,33 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
       ) : null}
     </div>
   );
+}
+
+// Whose turn it is to run its page as a stand-in. Shared by every frame on the board.
+const TURNS = { max: 2, running: new Set(), queue: [], wake: new Map() };
+function nextTurns() {
+  while (TURNS.running.size < TURNS.max && TURNS.queue.length) {
+    const id = TURNS.queue.shift();
+    TURNS.running.add(id);
+    const wake = TURNS.wake.get(id);
+    if (wake) wake();
+  }
+}
+function usePreviewTurn(id, want) {
+  const [mine, setMine] = useState(false);
+  useEffect(() => {
+    if (!want) return;
+    TURNS.wake.set(id, () => setMine(true));
+    if (!TURNS.running.has(id) && !TURNS.queue.includes(id)) TURNS.queue.push(id);
+    nextTurns();
+    return () => {
+      TURNS.wake.delete(id);
+      TURNS.queue = TURNS.queue.filter(x => x !== id);
+      if (TURNS.running.delete(id)) nextTurns();
+      setMine(false);
+    };
+  }, [id, want]);
+  return want && mine;
 }
 
 // Being looked over: the design stays visible under a line sweeping down it, because
@@ -795,7 +924,26 @@ function Scanning() {
 
 // The waiting state. It is the shape of the thing that is coming, in the board's own
 // colours, and it says what is happening in one line rather than showing a stack trace.
-function Coming({ title, working, picture, slow, why, onAgain }) {
+function Coming({ title, working, picture, slow, why, onAgain, over }) {
+  // Over the real design, its last look or the page itself: nothing on top of it but a
+  // thin line running along the top edge, so the work stays fully visible and it is still
+  // plain that a newer version is on its way.
+  if (over && !slow) {
+    return (
+      <div className="st-coming is-over" aria-label={`${title}: updating`}>
+        <span className="st-updating" />
+      </div>
+    );
+  }
+  // The page is on its way and there is nothing of it yet: the frame's own colour and the
+  // same line, for the second or two before it paints.
+  if (!working && !slow) {
+    return (
+      <div className="st-coming is-quiet" aria-label={`${title}: ${picture ? 'drawing' : 'rendering'}`}>
+        <span className="st-updating" />
+      </div>
+    );
+  }
   return (
     <div className={'st-coming' + (working ? ' is-working' : '')}>
       <div className="st-coming-inner">

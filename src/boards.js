@@ -84,7 +84,9 @@ const forgetBoards = () => { boardCache.at = 0; };
 function boardFiles() {
   if (Date.now() - boardCache.at < 3000) return boardCache.list;
   const found = { boards: [], folders: [] };
-  for (const folder of vscode.workspace.workspaceFolders || []) scan(folder.uri.fsPath, 2, found);
+  // Three folders down: a product keeps its shared design under
+  // `02-Platforms/00-Shared/03-Design`, and at two that board was never found.
+  for (const folder of vscode.workspace.workspaceFolders || []) scan(folder.uri.fsPath, 3, found);
   // A board made before the file existed is listed under the name its file will have.
   // Nothing is written for it here: looking at a workspace should never add a file to a
   // repo. The file appears the first time that board is opened.
@@ -122,7 +124,7 @@ function canvasForBoard(file) {
   const name = doc && typeof doc.name === 'string' && doc.name.trim()
     ? doc.name.trim()
     : path.basename(file, boardExt(path.basename(file)) || BOOK_EXT);
-  return { id: path.join(folder, BOOK_DIR), file, root: path.join(folder, BOOK_DIR), folder, name };
+  return { id: file, file, root: path.join(folder, BOOK_DIR), folder, name };
 }
 
 const canvases = () => boardFiles().map(canvasForBoard);
@@ -339,11 +341,90 @@ function findDesignTokens(dir, depth = 0) {
   return null;
 }
 
+
+// ── more than one board in a folder ───────────────────────────────────────
+
+// Each board's pages into its own folder, once a folder holds more than one board.
+//
+// Boards beside one `.designbook` folder share the folder on purpose: the moodboard, the
+// parts, the assets and the tokens are the repo's, not one board's. Its pages were shared
+// too, and should not have been: a second board in a folder came up holding every frame of
+// the first, and there was no way to keep a phone board and a web board in one repo.
+//
+// The board server keeps a board's pages in `pages/<board>/` as soon as the folder holds
+// more than one. This sorts the pages that are already there, which it can do because a
+// board file says which frames are its own: a page goes to the board that names it, and a
+// page no board names goes to the oldest board in the folder, because that is whose folder
+// it was. Safe to run again: with nothing loose in `pages/` it does nothing.
+function groupPages(folder) {
+  const root = resourcesIn(folder);
+  if (!root) return { moved: 0 };
+  let boards;
+  try {
+    boards = fs.readdirSync(folder)
+      .filter(f => boardExt(f) && isFile(path.join(folder, f)))
+      .map(f => ({ file: path.join(folder, f), stem: f.replace(boardExt(f), '') }));
+  } catch (_) { return { moved: 0 }; }
+  if (boards.length < 2) return { moved: 0 };
+
+  const pages = path.join(root, 'pages');
+  let loose;
+  try {
+    loose = fs.readdirSync(pages, { withFileTypes: true })
+      .filter(e => e.isFile() && !e.name.startsWith('.'))
+      .map(e => e.name);
+  } catch (_) { return { moved: 0 }; }
+  if (!loose.length) return { moved: 0 };
+
+  // The frames each board calls its own, as the file names they stand for. `exp:` is an
+  // Astro page, `canvas:` an HTML one that keeps its extension, and a bare id is one of
+  // the visual editor's JSON screens.
+  const fileFor = id => {
+    const name = String(id);
+    if (name.startsWith('exp:')) return name.slice(4) + '.astro';
+    if (name.startsWith('canvas:')) return name.slice(7);
+    if (name.startsWith('live:')) return '';
+    return name + '.json';
+  };
+  const owner = new Map();
+  for (const board of boards) {
+    const doc = readJson(board.file, {}) || {};
+    const ids = [
+      ...(doc.sections || []).flatMap(b => b.frames || []),
+      ...Object.keys(doc.frames || {})
+    ];
+    for (const id of ids) {
+      const name = fileFor(id);
+      if (name && !owner.has(name)) owner.set(name, board.stem);
+    }
+  }
+  // Oldest first, so a page nobody claims stays with the board it was written for.
+  const age = file => { try { return fs.statSync(file).birthtimeMs || fs.statSync(file).mtimeMs; } catch (_) { return Infinity; } };
+  const eldest = boards.slice().sort((a, b) => age(a.file) - age(b.file))[0].stem;
+
+  let moved = 0;
+  for (const name of loose) {
+    const stem = owner.get(name) || eldest;
+    const into = path.join(pages, stem);
+    try {
+      fs.mkdirSync(into, { recursive: true });
+      // Never over a page already sitting there: that one is the board's own.
+      if (exists(path.join(into, name))) continue;
+      fs.renameSync(path.join(pages, name), path.join(into, name));
+      moved++;
+    } catch (err) {
+      log(`[design book] could not move pages/${name} into ${stem}/: ${err.message}`);
+    }
+  }
+  if (moved) log(`[design book] ${moved} pages grouped by board in ${path.relative(folder, pages)}/`);
+  return { moved };
+}
+
 module.exports = {
   BOOK_DIR, BOOK_EXT, LEGACY, boardExt, migrateBoardFile, ensureBoardDoc,
   isDir, isFile, isRealDir, exists, readJson, resourcesIn,
   scan, boardFiles, forgetBoards, boardIn, legacyBoardPath, canvasForBoard,
   canvases, firstCanvas, canvasFor, hasCanvas,
-  ensureBoardFile, ensureResources, foldersWithoutCanvas, gitRepos,
+  ensureBoardFile, ensureResources, foldersWithoutCanvas, gitRepos, groupPages,
   copyDir, findDesignTokens, SKIP
 };

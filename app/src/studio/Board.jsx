@@ -5,6 +5,7 @@ import { SleeperContext, createSleeper } from './awake.js';
 import { usePick, PickLayer, PickBody, PickDialogs, warmAhead } from './Pick.jsx';
 import { labelOf } from './pick.js';
 import { History } from './History.jsx';
+import { Contents } from './Contents.jsx';
 
 // The board: sections, zoom, pan, selection, frames you can move between sections and
 // resize.
@@ -17,6 +18,10 @@ import { History } from './History.jsx';
 // this frame in that section, in that order. Nothing can be dropped into a gap where
 // nobody will find it again, and the order survives in the .designbook file.
 //
+// A section is a box around its own frames, with its name on the box's top left corner:
+// the shape you can see is the thing you drag into, and two boxes side by side are two
+// pieces of work rather than two stripes of one wall.
+//
 // Selection does two jobs. It is what the inspector acts on, and it is what decides
 // where a scroll goes: an unselected frame does not take pointer events at all, so the
 // wheel reaches the board and pans it wherever the pointer happens to be. Select a
@@ -26,23 +31,49 @@ import { History } from './History.jsx';
 const MIN = 0.05;
 const MAX = 4;
 
-// How far a section's line runs either way. A section splits the whole board, not the
-// strip its frames happen to occupy, so the line has to outrun anything that could be
-// put on it.
-const EDGE = 50000;
+// How big a section's name is, in screen pixels, at the zoom the board is at.
+//
+// It is not one size. A name the same size at every distance is a name that grows as the
+// work shrinks: pull back to see the whole board and the words are bigger than the boxes
+// they belong to, which is a wall of text with some work behind it. So it comes down with
+// the zoom, between a size that still reads and a size that is a heading and not a
+// banner. By the square root rather than straight: half the zoom is not half as far away
+// to the eye.
+const nameSize = k => Math.round(Math.max(10, Math.min(13, 13 * Math.sqrt(k / 0.5))));
 
-// How tall a section's name is, in screen pixels. The labels layer places by hand, so
-// the one number the stylesheet and the placement both depend on is written once.
-const BAND_BAR = 24;
+// The zoom a name is worth drawing at. Below it the board is shapes: the boxes say where
+// one section ends and the next begins, and a name small enough to fit between them at
+// that distance is a grey smudge over the work rather than a word. The names come back
+// on the way in, and what is on the board meanwhile is in the contents, in the corner.
+const READABLE = 0.3;
+// And how tall the row it sits in is, which is what the placement measures with.
+const nameBar = size => size + 9;
 
-// Where the floating bar across the top ends, so nothing is placed behind it.
-const BAR_BOTTOM = 60;
+// How wide a name would be drawn, in screen pixels.
+//
+// A name is only worth drawing where there is room for the whole of it. Cut off at the
+// width of its frame it is "Onboarding, invi...", which names nothing and leaves a row
+// of broken words across the board; the frame itself is the thing you are looking at,
+// and its name comes back as soon as you come in far enough to read it. Measured rather
+// than guessed at from the letter count, because a name is proportional text and `W` is
+// four times `i`.
+let ruler = null;
+function nameWidth(text, size) {
+  if (!text) return 0;
+  if (!ruler && typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    ruler = canvas.getContext ? canvas.getContext('2d') : null;
+  }
+  if (!ruler) return String(text).length * size * 0.56;
+  ruler.font = `600 ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
+  return ruler.measureText(String(text)).width;
+}
 
 export function Board({
   frames, bands = [], onResize, onFit, onBezel, onReload, onDrop,
-  onAddSection, onRenameSection, onRemoveSection,
+  onAddSection, onRenameSection, onRemoveSection, onMoveSection,
   onSelect, onSection, onRename, onDelete, onCheck, onCopy, onSay, onPosters, onDevice, focus,
-  storageKey, empty
+  onExportSection, storageKey, empty, arrange = 'across', onArrange
 }) {
   // The grid behind the frames. A way of looking at the board rather than part of it, so
   // it is kept per person and per board in the browser: turning your own grid off is not
@@ -141,6 +172,10 @@ export function Board({
   // frame, which is how you say where the next frame goes before there is one to put it
   // beside. Nothing chosen means the last section, where new work went before this.
   const [chosenBand, setChosenBand] = useState('');
+  // The section somebody picked themselves, which is the only one drawn as selected. A
+  // frame carries its section along as where new work goes, but picking a frame is not
+  // picking the section round it.
+  const [pickedBand, setPickedBand] = useState('');
   const [naming, setNaming] = useState('');       // a frame's name, being typed
   const [size, setSize] = useState({ w: 1200, h: 800 });
   const [settling, setSettling] = useState(false);
@@ -208,6 +243,7 @@ export function Board({
   // frame goes, so it is said out loud.
   const select = useCallback(id => {
     setSelected(id);
+    if (id) setPickedBand('');
     if (onSelect) onSelect(id);
   }, [onSelect]);
 
@@ -260,11 +296,16 @@ export function Board({
 
   const targetAt = useCallback((world, movingId) => {
     if (!bands.length) return null;
-    let band = bands.find(b => world.y >= b.y && world.y <= b.y + b.height);
+    // Inside a box, in both directions: sections can sit side by side as well as one
+    // under another, so the height alone no longer says which one.
+    let band = bands.find(b => world.y >= b.y && world.y <= b.y + b.height && world.x >= b.x && world.x <= b.x + b.width);
     if (!band) {
-      // Above the first band or below the last: the nearest one, so a drop always lands.
+      // Outside every box, or in the air between two: the nearest one, so a drop always
+      // lands somewhere a person can find again.
       band = bands.reduce((best, b) => {
-        const d = Math.abs(world.y - (b.y + b.height / 2));
+        const dx = Math.max(0, b.x - world.x, world.x - (b.x + b.width));
+        const dy = Math.max(0, b.y - world.y, world.y - (b.y + b.height));
+        const d = Math.hypot(dx, dy);
         return !best || d < best.d ? { b, d } : best;
       }, null).b;
     }
@@ -274,11 +315,27 @@ export function Board({
     for (let i = 0; i < line.length; i++) {
       if (world.x < line[i].x + line[i].width / 2) { index = i; break; }
     }
-    const caret = index === 0
-      ? (line[0] ? line[0].x - 28 : band.x + 32)
-      : line[index - 1].x + line[index - 1].width + 28;
-    return { section: band.id, index, caret, bandY: band.y, bandHeight: band.height };
-  }, [bands, lanes]);
+    // The place the frame would take, as a place and not as a line: where it would
+    // stand in that box's row, at the size it would be. The gap is read off the row
+    // itself, so the slot sits exactly where the frame will after the board settles.
+    const inset = band.inset || 0;
+    const gap = line.length > 1 ? Math.max(24, line[1].x - (line[0].x + line[0].width)) : 88;
+    const moving = frames.find(f => f.id === movingId);
+    const width = moving ? moving.width : 480;
+    const slotX = index < line.length
+      ? line[index].x
+      : line.length ? line[line.length - 1].x + line[line.length - 1].width + gap
+        : band.x + inset;
+    const room = Math.max(200, band.height - inset * 2);
+    return {
+      section: band.id,
+      index,
+      slotX,
+      slotY: band.y + inset,
+      slotWidth: width,
+      slotHeight: moving ? Math.min(moving.height, room) : room
+    };
+  }, [bands, lanes, frames]);
 
   const zoomAt = useCallback((clientX, clientY, factor) => {
     const rect = boardRef.current.getBoundingClientRect();
@@ -337,6 +394,27 @@ export function Board({
     });
   }, [frames, bands, move]);
 
+  // Bring one whole section into the window, box and all. The frames in it are a line
+  // that can be wider than any window, so this is the one view of a section there is:
+  // all of it, as small as it has to be.
+  const fitBand = useCallback(id => {
+    const band = bands.find(b => b.id === id);
+    if (!band || !boardRef.current) return;
+    const rect = boardRef.current.getBoundingClientRect();
+    const pad = 56;
+    const k = Math.min(MAX, Math.max(MIN, Math.min(
+      (rect.width - pad * 2) / Math.max(1, band.width),
+      (rect.height - pad * 2) / Math.max(1, band.height)
+    )));
+    move({
+      k,
+      x: rect.width / 2 - (band.x + band.width / 2) * k,
+      y: pad - band.y * k
+    });
+    setChosenBand(id);
+    setPickedBand(id);
+  }, [bands, move]);
+
   // Bring one frame into the middle of the window, at a zoom it fits in. A frame that
   // has just been made is no use at the far right of a line nobody has scrolled to.
   const centreOn = useCallback(id => {
@@ -368,6 +446,24 @@ export function Board({
     select(focus);
     centreOn(focus);
   }, [focus, frames, select, centreOn]);
+
+  // The editor's sidebar lists every frame and section, and pressing one there brings it
+  // here. It asks every time, so pressing the same line twice comes back to it after the
+  // board has been moved away, which the `focus` above, remembered once, would not.
+  useEffect(() => {
+    const on = ev => {
+      const m = ev.data;
+      if (!m || typeof m !== 'object' || typeof m.id !== 'string') return;
+      if (m.type === 'focusFrame' && frames.some(f => f.id === m.id)) {
+        asked.current = m.id;
+        select(m.id);
+        centreOn(m.id);
+      }
+      if (m.type === 'focusSection') fitBand(m.id);
+    };
+    window.addEventListener('message', on);
+    return () => window.removeEventListener('message', on);
+  }, [frames, select, centreOn, fitBand]);
 
   // Bound by hand: React's onWheel is passive, so it cannot preventDefault and the page
   // would scroll instead of the board moving. An event that started inside a selected
@@ -465,6 +561,10 @@ export function Board({
     };
 
     const onWheel = ev => {
+      // A list of the board's own that scrolls is not the board. The contents in the
+      // corner is inside the board element, so its wheel arrives here too, and the board
+      // was moving under a list somebody was reading down.
+      if (ev.target.closest && ev.target.closest('.st-scrolls')) return;
       if (scrollInside(ev)) return;
       ev.preventDefault();
       const step = wheelStep(ev, held);
@@ -550,6 +650,29 @@ export function Board({
     return () => window.removeEventListener('keydown', onKey);
   }, [fit, selected, inside, onDelete, move]);
 
+  // The section under a point on the window: the box a press in the empty space between
+  // frames lands in.
+  const bandAt = ev => {
+    const el = boardRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const at = live.current;
+    const x = (ev.clientX - r.left - at.x) / at.k;
+    const y = (ev.clientY - r.top - at.y) / at.k;
+    return bands.find(b => b.chrome && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) || null;
+  };
+
+  // Right click on a section, its name or the space inside its box: what can be done with
+  // the whole of it. Over a frame, the frame's own menu has already answered.
+  const sectionMenu = (ev, band) => {
+    if (!band) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    setChosenBand(band.id);
+    setPickedBand(band.id);
+    setMenu({ section: band, x: ev.clientX, y: ev.clientY });
+  };
+
   const startPan = ev => {
     if (ev.button !== 0 && ev.button !== 1) return;
     setMenu(null);
@@ -561,8 +684,14 @@ export function Board({
     // clicking slid the whole board under the thing you were pointing at. The middle
     // button still pans from anywhere, which is how you pan without leaving a frame.
     if (ev.button !== 1 && ev.target.closest('.st-frame')) return;
-    // A press on the board itself, rather than on a frame, clears the selection.
+    // A press on the board itself, rather than on a frame, clears the selection. Inside a
+    // section's box it chooses that section; outside every box it lets go of it.
     select('');
+    if (ev.button === 0) {
+      const band = bandAt(ev);
+      setChosenBand(band ? band.id : '');
+      setPickedBand(band ? band.id : '');
+    }
     if (ev.altKey) return;
 
     const startX = ev.clientX;
@@ -650,22 +779,25 @@ export function Board({
       {bands.filter(band => band.chrome).map(band => (
         <div
           key={band.id}
-          className={'st-section' + (band.odd ? ' is-odd' : '') + (drag?.target?.section === band.id ? ' is-target' : '')}
-          style={{ left: -EDGE, top: band.y, width: EDGE * 2, height: band.height }}
-        >
-          <div className="st-rule" />
-        </div>
+          className={'st-section'
+            + (band.id === pickedBand ? ' is-chosen' : '')
+            + (drag?.target?.section === band.id ? ' is-target' : '')}
+          style={{ left: band.x, top: band.y, width: band.width, height: band.height }}
+        />
       ))}
 
       {drag?.target ? (
         <div
-          className="st-caret"
+          className="st-slot"
           style={{
-            left: drag.target.caret,
-            top: drag.target.bandY + 40,
-            height: Math.max(120, drag.target.bandHeight - 56)
+            left: drag.target.slotX,
+            top: drag.target.slotY,
+            width: drag.target.slotWidth,
+            height: drag.target.slotHeight
           }}
-        />
+        >
+          <b>Place here</b>
+        </div>
       ) : null}
 
       {frames.map(f => {
@@ -713,7 +845,7 @@ export function Board({
         );
       })}
     </>
-  ), [frames, bands, drag, selected, inside, select, centreOn, startResize]);
+  ), [frames, bands, drag, selected, pickedBand, inside, select, centreOn, startResize]);
 
   return (
     <SleeperContext.Provider value={sleeper.current}>
@@ -721,6 +853,12 @@ export function Board({
       ref={boardRef}
       className={'st-board' + (panning ? ' is-panning' : '') + (drag ? ' is-dragging' : '') + (grid ? ' is-ruled' : '')}
       onPointerDown={startPan}
+      onContextMenu={ev => {
+        if (ev.target.closest('.st-frame, .st-context')) return;
+        const band = bandAt(ev);
+        if (band) sectionMenu(ev, band);
+        else ev.preventDefault();
+      }}
     >
       {/* --k is the zoom, as a number the stylesheet can divide by: a title and the
           buttons beside it are sized against it, so they stay the same size on screen
@@ -743,41 +881,53 @@ export function Board({
           A label drawn inside the world is drawn at the world's scale, so at 30% it is
           unreadable and anything that grows it back collides with the label above. Here
           they are placed by converting world coordinates to the screen, so a title is
-          the same size at any zoom and two labels can never overlap: a section's name is
-          tucked into the left edge above its line, and a frame's name is held below
-          it. */}
+          the same size at any zoom: a section's name sits on the top left corner of its
+          own box, and a frame's name is held below it, inside that box. */}
       {/* How much a label says depends on how far out the board is. Zoomed out, the
           world shrinks but a label cannot, so saying everything about every frame turns
-          the board into a wall of text over the work. The section's name is what you
-          need at that distance; the rest comes back as you come in. */}
-      <div className={'st-labels is-' + (view.k >= 0.45 ? 'full' : view.k >= 0.22 ? 'brief' : 'quiet') + (settling ? ' is-settling' : '')}>
-        {bands.filter(band => band.chrome).map(band => {
-          // A section's name is tucked into the left edge of the viewport, flush against
-          // it, and held inside the viewport while any part of that section is on
-          // screen. It does not follow its frames: a name that drifts across the board
-          // with them floats over the work, and a wall of them is the clutter you are
-          // trying to look past. On the edge it is a rail you read down instead, and
-          // once the section is gone, so is its name.
+          the board into a wall of text over the work. Below the zoom a name can be read
+          at, the board is shapes and nothing else, names and sections alike; a frame's
+          name comes back at 30%, its size and its file at 45%, and the one you are
+          working on says everything at any distance. */}
+      <div
+        className={'st-labels is-' + (view.k >= 0.45 ? 'full' : view.k >= READABLE ? 'brief' : 'quiet') + (settling ? ' is-settling' : '')}
+        /* Every section's name is the same size, and that size is the board's: one
+           number, read by the stylesheet, rather than a style on each one. */
+        style={{ '--name': nameSize(view.k) + 'px' }}
+      >
+        {bands.filter(band => band.chrome).map((band, i, shown) => {
+          // A section's name sits above the top left corner of its own box and stays
+          // there. It does not follow the window down the board: a name that slides
+          // along as you scroll is a name floating over the work, and then there is no
+          // telling by looking which box it belongs to. Scroll the box's top off the
+          // window and its name goes with it, which is what the contents in the corner
+          // is for.
+          const left = view.x + band.x * view.k;
+          const right = left + band.width * view.k;
           const top = view.y + band.y * view.k;
           const bottom = top + band.height * view.k;
-          if (bottom < 24 || top > size.h - 8) return null;
+          const text = nameSize(view.k);
+          const bar = nameBar(text);
+          // The air above the box is world air, so far enough out there is not a name's
+          // worth of it left. A name is never written on the box before it: when the gap
+          // runs out it comes down onto its own box's top edge, over its own padding,
+          // which is its own ground.
+          const before = shown[i - 1];
+          const lid = before ? view.y + (before.y + before.height) * view.k + 2 : -Infinity;
+          const at = Math.max(top - bar - 8, Math.min(lid, top + 4));
+          // Off the window, or more name than box: a word wider than the thing it names
+          // is a word across the work.
+          if (at < 4 || at > size.h - bar - 8 || right < 24 || left > size.w - 24) return null;
+          if (nameWidth(band.name, text + 1) + 34 > band.width * view.k) return null;
           return (
           <div
             key={band.id}
             className={'st-band-bar'
               + (drag?.target?.section === band.id ? ' is-target' : '')
-              + (band.id === chosenBand ? ' is-chosen' : '')}
-            onPointerDown={ev => { ev.stopPropagation(); setChosenBand(band.id); }}
-            style={{
-              // Three things it has to be under, and the lowest of them wins: six
-              // pixels above its own line, so it is never on the section before it; its
-              // own section's bottom, so it is never under frames it does not name; and
-              // the board's own controls in the bottom left corner, which it now shares
-              // an edge with.
-              // Never under the bar that floats across the top. At 8 the name sat behind
-              // it and a section you had scrolled to had no name you could read.
-              top: Math.max(BAR_BOTTOM, Math.min(top - BAND_BAR - 6, bottom - BAND_BAR - 6, size.h - 72))
-            }}
+              + (band.id === pickedBand ? ' is-chosen' : '')}
+            onPointerDown={ev => { ev.stopPropagation(); if (ev.button === 0) { setChosenBand(band.id); setPickedBand(band.id); select(''); } }}
+            onContextMenu={ev => sectionMenu(ev, band)}
+            style={{ left, top: at }}
           >
             {renaming === band.id ? (
               <input
@@ -794,6 +944,26 @@ export function Board({
               <b onDoubleClick={() => setRenaming(band.id)} title="Double-click to rename">{band.name}</b>
             )}
             <span className="st-band-count">{band.count}</span>
+            {onMoveSection ? (
+              <>
+                <button
+                  className="st-band-move"
+                  title="Move this section up"
+                  disabled={band.id === bands[0]?.id}
+                  onClick={() => onMoveSection(band.id, -1)}
+                >
+                  &#9650;
+                </button>
+                <button
+                  className="st-band-move"
+                  title="Move this section down"
+                  disabled={band.id === bands[bands.length - 1]?.id}
+                  onClick={() => onMoveSection(band.id, 1)}
+                >
+                  &#9660;
+                </button>
+              </>
+            ) : null}
             <button
               className="st-band-x"
               title={band.count ? 'Remove this section. Its frames move to the one above.' : 'Remove this section'}
@@ -813,20 +983,33 @@ export function Board({
           const width = f.width * view.k;
           const y = view.y + f.y * view.k;
           if (x > size.w + 80 || x + width < -80 || y > size.h + 40 || y + f.height * view.k < -80) return null;
+          // A name wider than the frame it names is not hidden and not cut off with
+          // dots: it runs to the frame's own edge and fades out there, and hovering it
+          // gives you the whole of it. Every name on the board comes and goes together
+          // with the zoom, so there is never a row where some frames are named and
+          // others are not.
+          const text = nameSize(view.k);
+          const cut = nameWidth(f.title, text) + 16 > width;
 
           const band = bands.find(b => b.id === f.section);
           const dx = drag?.id === f.id ? drag.dx * view.k : 0;
           const dy = drag?.id === f.id ? drag.dy * view.k : 0;
-          const top = view.y + f.y * view.k - 30;
-          // Never above its own section's line, which is where that section's name is.
-          const floor = band && band.chrome ? view.y + band.y * view.k + 8 : -Infinity;
+          // A name sits in the strip of box above its own frame, and that strip is world
+          // air: at half the zoom there is half as much of it. So the name is lifted by
+          // as much as there is room for, never by more. Lifted by a fixed thirty pixels
+          // it came down over the top of the screen it names as soon as the board was
+          // pulled back, which is a word written across the work.
+          const bar = nameBar(text);
+          const room = band && band.chrome ? (band.inset || 0) * view.k : Infinity;
+          const lift = Math.min(bar + 5, Math.max(2, room - 2));
+          const top = view.y + f.y * view.k - lift;
           return (
             <div
               key={f.id}
-              className={'st-frame-bar' + (f.id === selected ? ' is-selected' : '')}
+              className={'st-frame-bar' + (cut ? ' is-cut' : '') + (f.id === selected ? ' is-selected' : '')}
               style={{
                 left: view.x + f.x * view.k + dx,
-                top: Math.max(top, floor) + dy,
+                top: top + dy,
                 // Never wider than the frame it names, so two names cannot run into
                 // each other. Shorter than that if the name is short.
                 maxWidth: Math.max(44, f.width * view.k)
@@ -878,12 +1061,10 @@ export function Board({
               {/* The name, and what the board has to say about this frame right now.
                   Everything you can do to it is under the right button, so none of it
                   is here: a row of buttons over every frame is a row you read past,
-                  and the board is for looking at the work. */}
-              {f.check && f.check.issues && f.check.issues.length ? (
-                <span className="st-findings" title="What the last check found">
-                  {f.check.issues.length}
-                </span>
-              ) : null}
+                  and the board is for looking at the work.
+                  What the last check found is not here either: a number after every
+                  name is a row of numbers down the board, and it already says so on the
+                  bar along the bottom when the frame is chosen. */}
               {/* A screen scrolls down, and that is what it is for. One that scrolls
                   across has something wider than the screen, which is a mistake on any
                   device, so it says so where the frame's name is. */}
@@ -925,6 +1106,17 @@ export function Board({
           onBezel={onBezel}
           onRename={id => { setMenu(null); setNaming(id); }}
           onDelete={onDelete}
+          section={menu.section ? {
+            fit: () => fitBand(menu.section.id),
+            arrange,
+            setArrange: onArrange,
+            rename: () => setRenaming(menu.section.id),
+            exportAs: kind => onExportSection && onExportSection(menu.section, kind),
+            copyNames: () => {
+              const names = frames.filter(f => f.section === menu.section.id).map(f => f.title).join('\n');
+              if (onCopy) onCopy('', names + '\n');
+            }
+          } : null}
         />
       ) : null}
 
@@ -941,6 +1133,17 @@ export function Board({
       >
         <FitIcon />
       </button>
+
+      {/* The same board as a list, in the corner beside the way back out of it: the
+          sections in order, the frames in each, and a box that searches both their names
+          and what is written inside them. Pressing a line takes the board to it. */}
+      <Contents
+        bands={bands}
+        frames={frames}
+        selected={selected}
+        onPick={id => { select(id); centreOn(id); }}
+        onPickSection={fitBand}
+      />
 
       {/* The board's own menu, bottom right, there whether or not anything is chosen.
           Everything in here is about the whole board rather than one frame: the grid
@@ -1001,8 +1204,9 @@ function MoreIcon() {
   );
 }
 
-function Menu({ pick, at, onClose, onReload, onCheck, onFit, onBezel, onRename, onDelete }) {
-  const { frame, x, y } = at;
+function Menu({ pick, at, onClose, onReload, onCheck, onFit, onBezel, onRename, onDelete, section }) {
+  const { x, y } = at;
+  const frame = at.frame || { actions: [] };
   const ref = useRef(null);
   const [place, setPlace] = useState({ left: x, top: y });
 
@@ -1042,7 +1246,23 @@ function Menu({ pick, at, onClose, onReload, onCheck, onFit, onBezel, onRename, 
 
   // Over an element: what can be done with it, and under that the two things about the
   // frame that are wanted most. Over nothing: the frame's own menu.
-  const items = at.element
+  const items = at.section && section
+    ? [
+        { group: 'Export' },
+        { label: 'PDF, a page per screen', title: 'One file, ready to send or print', run: () => section.exportAs('pdf') },
+        { label: 'One image of the section', title: 'Every screen in a row with its name, as on the board', run: () => section.exportAs('sheet') },
+        { label: 'A picture of each screen...', title: 'PNG, JPEG or WebP, in a folder', run: () => section.exportAs('images') },
+        { group: 'Section' },
+        { label: 'Fit on screen', title: 'Bring the whole section into view', run: section.fit },
+        { label: 'Copy screen names', title: 'Every screen in it, one per line', run: section.copyNames },
+        { label: 'Rename', title: 'Rename this section', run: section.rename },
+        ...(section.setArrange ? [
+          { group: 'Arrange sections' },
+          { label: (section.arrange !== 'down' ? '\u2713 ' : '') + 'Side by side', title: 'Every section in one row, left to right', run: () => section.setArrange('across') },
+          { label: (section.arrange === 'down' ? '\u2713 ' : '') + 'One under another', title: 'Every section in one column, top to bottom', run: () => section.setArrange('down') }
+        ] : [])
+      ]
+    : at.element
     ? [
         ...pick.menuItems(at.element),
         { group: 'Frame' },
@@ -1060,7 +1280,7 @@ function Menu({ pick, at, onClose, onReload, onCheck, onFit, onBezel, onRename, 
       // real press shut the menu before its click could land on the item.
       onPointerDown={ev => ev.stopPropagation()}
     >
-      <p className="st-context-what">{at.element ? labelOf(at.element.el) : frame.title}</p>
+      <p className="st-context-what">{at.section ? at.section.name : at.element ? labelOf(at.element.el) : frame.title}</p>
       {items.map((item, n) => item.group ? (
         <p key={'g' + n} className="st-context-group">{item.group}</p>
       ) : (

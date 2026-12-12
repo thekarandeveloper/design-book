@@ -14,7 +14,9 @@ const state = {
   // Set in activate(). The board is in an iframe and cannot call a command itself.
   hooks: {
     refresh: () => {},
-    start: () => {}
+    start: () => {},
+    fromBoard: () => {},    // something the board said, for the sidebar
+    boardActive: () => {}   // a board's tab came to the front
   }
 };
 

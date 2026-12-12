@@ -62,7 +62,7 @@ const posterFiles = () => {
   const hits = [];
   const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const f = path.join(d, e.name);
-    if (e.isDirectory()) walk(f); else if (e.name.endsWith('.jpg') && f.includes('posters')) hits.push(f);
+    if (e.isDirectory()) walk(f); else if (/\.(jpg|png)$/.test(e.name) && f.includes('posters')) hits.push(f);
   } };
   try { walk(root); } catch (_) {}
   return hits;
@@ -106,6 +106,21 @@ try {
     !((await api('/studio')).pages || []).find(p => p.id === pages0[0].id)?.poster);
   ok('editing the page throws the picture away', !!gone,
     `poster is still ${((await api('/studio')).pages || []).find(p => p.id === pages0[0].id)?.poster}`);
+
+  // The look a page shares with every other page changes while no page file does: the
+  // project's tokens, a part, the kit. The Sakhi board went pink zoomed in and stayed blue
+  // zoomed out, because a picture was current for as long as its own page file was.
+  const id = pages0[0].id;
+  const reported = async () => ((await api('/studio')).pages || []).find(p => p.id === id)?.poster;
+  await api('/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: id }) });
+  ok('a new picture is drawn for the edited page', !!(await until(reported)));
+  fs.mkdirSync(path.join(studio, 'parts'), { recursive: true });
+  fs.writeFileSync(path.join(studio, 'parts', 'Tint.astro'), '<style>:root{--accent:#D03A7E}</style>\n');
+  const outdated = await until(async () => !(await reported()));
+  ok('a change to what every page shares stops the picture being reported', !!outdated,
+    `poster is still ${await reported()}`);
+  const served = await fetch(`http://localhost:${PORT}/__api/poster?page=${encodeURIComponent(id)}`);
+  ok('and stops it being served', served.status === 404, `answered ${served.status}`);
 } catch (err) {
   console.log('  FAIL  the check itself broke:', err.message);
   console.log(log.slice(-1500));

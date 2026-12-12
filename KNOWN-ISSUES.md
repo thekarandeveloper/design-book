@@ -152,6 +152,27 @@ either half is put back.
 This also settles the contradiction with item 3 noted above: nothing is special-cased for
 a frame that has no picture any more, because a stale picture is now no picture.
 
+**Bit again on 2026-12-10, on the Sakhi Mobile board.** Zoomed in, every onboarding screen
+was Sakhi's pink; zoomed out, most were the kit's blue. No page file had changed since
+2026-11-12. What changed was the look every page shares: the board started reading the
+project's tokens (the `project` field in the board file), and a picture counted as current
+for as long as its own page file did. The 2026-11-21 fix threw a picture away only when the
+page behind it changed, so tokens, fonts, parts, assets, the kit and the renderer could all
+change under it and leave every picture on the board looking right to the server.
+
+Fixed the same day, by changing the rule rather than adding another trigger: a picture now
+records the look it was taken under (`posterLook()` in `studio-plugin.js`, a hash of the
+tokens the kit is handed, every file in the board folder a page can import or show, the kit,
+and the three files that compile and photograph a page), and the page file it was taken of.
+`/__api/studio` reports a picture, and `GET /__api/poster` serves one, only while both still
+match. Anything else is not shown: the frame says it has no picture and asks for one. A stale
+picture is never better than nothing. Old pictures carry no look, so a board redraws each
+one once after the update.
+
+Held by two more checks in `app/tools/livetest.mjs`: a change to a part, with no page file
+touched, stops the picture being reported and stops it being served. Both fail with the
+look check taken out.
+
 ## 8. Opening a board writes a starter page into a project that already has frames
 
 Opening `AppKit.designbook` put a new `pages/01-screen.astro` into
@@ -220,3 +241,27 @@ it, then delete it from here.
 
 ### The board's history commits compiled Python bytecode: gen/ is one of its owned folders and __pycache__ sits inside it, so every .pyc lands in the repo unless that repo happens to gitignore it
 2026-11-21 · v0.74.0 · ~/Documents/Rachna-Labs/00-Shared · .designbook/gen/__pycache__
+
+### POST /check reported 1.8:1 and 1.4:1 on text whose measured contrast in the frame's own export is 10.35:1; the ground was a CSS gradient coming from a custom property set on the same element, which the contrast check seems unable to resolve, so it fails every light band built that way
+2026-12-07 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/03-Website
+
+### The check calls white text unreadable when what is behind it is a photograph or a wash in a sibling layer, not a background on an ancestor: Diet's kitchen tiles and poster cards report 1.1:1 and 1.2:1 while reading fine in the export. Moving the gradient back onto the element's own background would hide the photo, so there is no fix on the page side.
+2026-12-09 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/01-iOS
+
+### An emoji centred with display:grid and place-items:center paints at the top left corner of its box in the board's render and export, outside a round disc; the same box with display:flex and align-items/justify-content centre is correct. Seen on the Diet remedy tips at 46, and the CSS was confirmed correct in the served HTML before the swap.
+2026-12-09 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/01-iOS/.designbook/parts
+
+### Sakhi web board: the generated index lists every live route's file as 'unknown' because routeSource probes app/<slug>/page.tsx but not src/app/<slug>/page.tsx, so a Next project with a src/ folder gets no editable file for any frame. Re-running setup did not fix it.
+2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
+
+### Sakhi web board: its generated CLAUDE-<board>.md carries the mobile board's 'This is a native app, build from Swift/Kotlin' section and the mobile design-system dump, because both boards share one .designbook folder. Deleting the web board's index and re-running setup rewrites the same native block.
+2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
+
+### Sakhi web board: setup recreates a starter iOS page (pages/<board>/01-screen.astro, 393x852 with IOSNavBar) on a 1440-wide web board after it has been deleted through frame/delete, so the board keeps growing a phone frame nobody asked for.
+2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
+
+### Sakhi web board: route spelling is decided by whichever variant answers first, so on a cold Next dev server every route resolved as /about/ with a trailing slash and the frame ids stopped matching the ones written in the .designbook file; warm, the same scan resolves /about.
+2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
+
+### Sakhi-Web board tab went blank navy with no board in it; the server on 5273 was serving the board fine, so the iframe never came up or lost its server. A 12s watchdog with Reload now covers it, root cause not found
+2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/09-Designbook

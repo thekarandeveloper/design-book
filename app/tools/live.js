@@ -152,10 +152,15 @@ export function discoverRoutes(cwd) {
   // Next, app router: a folder with a page file is a route, and the route is the FOLDER.
   // Returning nothing here made every page.tsx in the tree the one route `/`, so a site
   // of twenty pages came up as a board of one.
-  found.push(...fromDir(path.join(cwd, 'app'), /^page\.(jsx?|tsx?|mdx)$/, rel => {
-    const dir = path.dirname(rel);
-    return dir === '.' ? '' : dir;
-  }));
+  //
+  // `app` or `src/app`: Next accepts either, and a project that chose the second one was
+  // coming up as a board of no routes at all.
+  for (const app of ['app', path.join('src', 'app')]) {
+    found.push(...fromDir(path.join(cwd, app), /^page\.(jsx?|tsx?|mdx)$/, rel => {
+      const dir = path.dirname(rel);
+      return dir === '.' ? '' : dir;
+    }));
+  }
 
   // Next, pages router.
   found.push(...fromDir(path.join(cwd, 'pages'), /\.(jsx?|tsx?|mdx)$/, name =>

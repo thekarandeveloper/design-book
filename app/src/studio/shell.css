@@ -11,12 +11,12 @@
   --st-track: #15181b;     /* the groove a segmented control sits in */
   --st-line: #2a2e33;      /* a hairline */
   --st-edge: #3a4047;      /* a line meant to be seen */
-  --st-rule: #525a64;      /* the line between two sections */
+  --st-rule: #3f464e;      /* the edge of a section's box */
   --st-ink: #e6e8ea;       /* text */
   --st-muted: #8b9299;     /* text that is not the point */
   --st-faint: #6f767d;     /* text that is barely the point */
   --st-soft: #ffffff12;    /* the quietest fill there is */
-  --st-band: #ffffff10;    /* every other section */
+  --st-band: #ffffff07;    /* inside a section's box */
   --st-veil: #1b1e21f5;    /* a surface that something shows through */
   --st-shade: #0007;       /* what a floating thing casts */
   --st-field: #0000003d;   /* an input */
@@ -37,12 +37,12 @@
   --st-track: #eef0f3;
   --st-line: #dde1e6;
   --st-edge: #c3cad2;
-  --st-rule: #9aa4af;
+  --st-rule: #cbd2da;
   --st-ink: #14181c;
   --st-muted: #5f6b77;
   --st-faint: #7c8793;
   --st-soft: #0000000d;
-  --st-band: #0000000a;
+  --st-band: #00000008;
   --st-veil: #fffffff5;
   --st-shade: #0000001f;
   --st-field: #0000000a;
@@ -325,64 +325,75 @@ html, body, #root { height: 100%; margin: 0; }
 .st-frame.is-moving .st-screen { box-shadow: 0 24px 60px var(--st-shade); }
 
 /* ── sections ─────────────────────────────────────────────────────────────
- * A section is a line across the board, not a box around some frames. Adding one
- * splits the canvas horizontally: everything under the line belongs to it, however far
- * out it goes. Dragging a frame across a line is the only way in or out. */
-
-/* One section ends where the next begins, and they do not look alike: every other band
-   is tinted, and a rule runs the width of the board between them. A division you have to
-   look for is not a division. */
-.st-section { position: absolute; pointer-events: none; }
-/* No band of colour behind a section. Alternating them striped the board, and a stripe
-   behind the work competes with the work; the line and the name already say where one
-   section ends and the next begins. */
-.st-rule {
+ * A section is a box around its own frames, with its name on the box's top left corner.
+ * Adding one adds a box below the last; a frame belongs to exactly one of them, and
+ * dragging it into another box is the only way in or out.
+ *
+ * The box is drawn in the world, so it is the shape the work sits in and it moves and
+ * scales with the work. Its edge and its radius are divided by the zoom, so a box looks
+ * the same at any distance instead of thickening to a slab as you pull back. */
+.st-section {
   position: absolute;
-  left: 0; right: 0; top: 0;
-  height: calc(3px / var(--k, 1));
-  background: var(--st-rule);
+  pointer-events: none;
+  background: var(--st-band);
+  border-radius: calc(14px / var(--k, 1));
+  box-shadow: inset 0 0 0 calc(1px / var(--zoom, 1)) var(--st-rule);
 }
-.st-section.is-target .st-rule { background: var(--st-accent); }
-.st-section.is-target { background: #2e7bf614; }
+/* The one a new frame would go into. */
+.st-section.is-chosen {
+  box-shadow: inset 0 0 0 calc(2px / var(--zoom, 1)) var(--st-accent);
+  background: color-mix(in srgb, var(--st-accent) 4%, var(--st-band));
+}
+/* The one a frame is about to be dropped into: the whole box answers, because the box
+   is what you are aiming at. */
+.st-section.is-target {
+  background: #2e7bf610;
+  box-shadow: inset 0 0 0 calc(2px / var(--zoom, 1)) var(--st-accent);
+}
 
-/* A section's name, above its line: the heading for everything under it.
+/* A section's name, on the top left corner of its box: the heading for everything
+   inside it.
 
-   Tucked into the left edge of the viewport rather than placed over the work: flush to
-   the edge, rounded and bordered on the three sides that are not the edge. And small,
-   because it is a heading and not a control: at 15px bold in a padded card with a chip
-   beside it, it read as an object somebody had dropped on the board rather than as the
-   name of what is under it. */
-/* The section a new frame would go into. Marked rather than filled: a section bar is
-   over the work, and a block of colour there is a block over the work. */
-.st-band-bar.is-chosen { border-color: var(--st-accent); color: var(--st-ink); }
+   Plain text rather than a card. It is a heading, not a control, and at 15px bold in a
+   padded card with a chip beside it, it read as an object somebody had dropped on the
+   board rather than as the name of what is under it. The count, the way out and the two
+   arrows that move the section come back when the name is hovered. */
+.st-band-bar.is-chosen b { color: var(--st-accent); }
 
 .st-band-bar {
   position: absolute;
-  left: 0;
   display: flex;
   align-items: center;
   gap: 6px;
   max-width: 40vw;
-  height: 24px;
-  padding: 0 6px 0 8px;
-  border: 1px solid var(--st-line);
-  border-left: 0;
-  border-radius: 0 5px 5px 0;
-  background: var(--st-panel);
+  height: calc(var(--name) + 9px);
+  padding: 0 4px;
+  margin-left: -5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   pointer-events: auto;
   color: var(--st-muted);
   user-select: none;
   white-space: nowrap;
 }
-.st-band-bar.is-target { border-color: var(--st-accent); }
+/* Plain text until the pointer is on it, and then plainly a thing you can press: a
+   surface under it, an edge round it, and the three buttons it was hiding. Without that
+   the name looked like a caption, and nobody presses a caption. */
+.st-band-bar { cursor: pointer; }
+.st-band-bar:hover {
+  background: var(--st-raise);
+  border-color: var(--st-line);
+  box-shadow: 0 6px 18px var(--st-shade);
+}
+.st-band-bar.is-target b { color: var(--st-accent); }
 /* The name is what gives way when there is no room, never the count or the way out of
    the section. */
 .st-band-bar b {
-  font-size: 11px;
+  font-size: calc(var(--name) + 1px);
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--st-ink);
-  cursor: text;
+  cursor: pointer;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -390,7 +401,7 @@ html, body, #root { height: 100%; margin: 0; }
 /* How many frames are in it, as a number after the name. A chip around it made two
    things to read where there is one. */
 .st-band-count {
-  font-size: 11px;
+  font-size: var(--name);
   font-variant-numeric: tabular-nums;
   color: var(--st-faint);
 }
@@ -403,54 +414,98 @@ html, body, #root { height: 100%; margin: 0; }
   padding: 2px 5px;
   min-width: 110px;
 }
-/* Only once the name is hovered: a cross on every section is a row of ways to lose
-   work, drawn over the work. */
+/* Which way the section goes, and the way out of it: only once the name is hovered. A
+   cross on every section is a row of ways to lose work, drawn over the work, and two
+   arrows on every one of them is a row of ways to shuffle it by accident. */
+.st-band-move,
 .st-band-x {
-  border: 0; background: transparent; color: var(--st-muted);
-  font-size: 13px; line-height: 1; padding: 0 2px; cursor: pointer;
   display: none;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--st-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
 }
-.st-band-bar:hover .st-band-x { display: block; opacity: 0.7; }
-.st-band-x:hover { opacity: 1; color: var(--st-danger); }
+.st-band-move { font-size: 9px; }
+.st-band-bar:hover .st-band-move,
+.st-band-bar:hover .st-band-x { display: grid; }
+.st-band-move:hover,
+.st-band-x:hover { background: var(--st-hover); color: var(--st-ink); }
+.st-band-move:disabled { opacity: 0.3; cursor: default; background: transparent; }
+.st-band-x:hover { color: var(--st-danger); }
 
-/* Where the frame would land. */
-.st-caret {
+/* Where the frame would land: the gap it would take, at the size it would take, with a
+   word in it saying so. A three pixel line said something was about to happen without
+   saying what you would get, and on a board of screens a thousand pixels tall it was a
+   hairline somewhere off the top of the window. */
+.st-slot {
   position: absolute;
-  width: calc(3px / var(--k, 1));
-  margin-left: calc(-1px / var(--k, 1));
-  border-radius: 2px;
-  background: var(--st-accent);
+  display: grid;
+  place-items: center;
+  border-radius: calc(10px / var(--k, 1));
+  border: calc(2px / var(--zoom, 1)) dashed var(--st-accent);
+  background: #2e7bf614;
   z-index: 4;
   pointer-events: none;
+}
+.st-slot b {
+  font-size: calc(13px / var(--zoom, 1));
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  padding: calc(5px / var(--zoom, 1)) calc(10px / var(--zoom, 1));
+  border-radius: calc(6px / var(--zoom, 1));
+  background: var(--st-accent);
+  color: #fff;
+  white-space: nowrap;
 }
 
 .st-board.is-dragging .st-screen { pointer-events: none; }
 
-/* The layer the labels live in: over the board, in screen pixels, so nothing in it
-   changes size with the zoom. */
+/* The layer the labels live in: over the board, in screen pixels, so a name is never
+   drawn at the world's scale. It is not one fixed size either. `--name` is the size the
+   board hands down for the zoom it is at, so a name comes down with the work rather
+   than growing over it as you pull back. */
 .st-labels {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  --name: 12px;
 }
-/* Far out, a frame is a shape and the section is the thing you are reading. The frame's
-   name comes back at 22%, its size and its file at 45%, and the one you are working on
-   says everything at any distance. */
+/* Far out, a frame is a shape and so is its section: a name drawn small enough to fit
+   between two boxes at that distance is a smudge over the work, not a word. Names come
+   back at 30%, a frame's size and its file at 45%, and the one you are working on says
+   everything at any distance. */
 .st-labels.is-brief .st-frame-bar .st-sub,
 .st-labels.is-brief .st-frame-bar .st-dim { display: none; }
-.st-labels.is-quiet .st-frame-bar { display: none; }
-.st-labels.is-quiet .st-frame-bar.is-selected { display: flex; }
+.st-frame-bar,
+.st-band-bar { transition: opacity 0.18s ease; }
+/* Every name on the board goes at once, and comes back at once: one layer decides, so
+   they fade together rather than appearing one frame at a time as each becomes wide
+   enough. The one you are working on stays. */
+.st-labels.is-quiet .st-frame-bar,
+.st-labels.is-quiet .st-band-bar { opacity: 0; pointer-events: none; }
+.st-labels.is-quiet .st-frame-bar.is-selected { opacity: 1; pointer-events: auto; }
 
 .st-frame-bar {
   position: absolute;
   display: flex;
-  /* As wide as the name, not as wide as the frame: there is nothing else in it now. */
+  /* As wide as the name, not as wide as the frame: there is nothing else in it. */
   width: max-content;
   align-items: center;
   gap: 8px;
-  height: 26px;
+  height: calc(var(--name) + 9px);
+  /* The padding is for the surface a long name opens out onto, not for the name: the
+     first letter has to stand exactly on the frame's own left edge, so the row is
+     pulled back by its own padding and border. */
   padding: 0 5px;
+  margin-left: -6px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--st-muted);
@@ -480,22 +535,23 @@ html, body, #root { height: 100%; margin: 0; }
 .st-frame-bar.is-selected .st-bar-more { display: grid; }
 .st-bar-more:hover { background: var(--st-hover); color: var(--st-ink); }
 
-/* Hovered or selected, the name gets a surface behind it so it stays readable wherever
-   it falls. Nothing widens it: the name is all there is, and everything you can do to
-   the frame is under the right button. */
+/* A name is a name: no card behind it, hovered or chosen. A chosen frame already says
+   so with its own outline, and a second surface floating over the work beside it was
+   one thing too many to look at. */
 .st-frame-bar:hover,
 .st-frame-bar.is-selected {
   width: max-content !important;
   color: var(--st-ink);
-  background: var(--st-veil);
-  border-color: var(--st-line);
-  box-shadow: 0 10px 30px var(--st-shade);
   overflow: visible;
   z-index: 3;
 }
-.st-frame-bar.is-selected {
-  border-color: #2e7bf66b;
-  z-index: 4;
+.st-frame-bar.is-selected { z-index: 4; }
+.st-frame-bar.is-selected b { color: var(--st-accent); }
+/* The one exception, and only while the pointer is on it: a name too long for its frame
+   opens out over the frames beside it, and words over words cannot be read. */
+.st-frame-bar.is-cut:hover {
+  background: var(--st-veil);
+  border-color: var(--st-line);
 }
 
 /* The name gives way, everything else stays whole.
@@ -504,8 +560,19 @@ html, body, #root { height: 100%; margin: 0; }
    pushed the issue count and the menu button out of the bar and was itself cut off in
    the middle of a letter. The name is the only thing here that can be shortened without
    being lost, so it is the thing that shortens. */
+/* A name wider than its frame runs to the frame's edge and fades out there. Dots in the
+   middle of a word name nothing, and hiding the name leaves a board where some frames
+   are named and others are not. Hovering it gives you the whole of it. */
+.st-frame-bar.is-cut b {
+  /* The fade is the whole signal: dots as well would be two ways of saying the same
+     thing, and the dots are the one nobody can read. */
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
+}
+.st-frame-bar.is-cut:hover { max-width: none !important; }
+.st-frame-bar.is-cut:hover b { mask-image: none; }
 .st-frame-bar b {
-  font-size: 12px;
+  font-size: var(--name);
   font-weight: 600;
   min-width: 0;
   overflow: hidden;
@@ -598,6 +665,40 @@ html, body, #root { height: 100%; margin: 0; }
   max-width: 320px;
 }
 .st-coming-inner b { font-size: 14px; color: var(--st-ink); font-weight: 600; }
+/* The last look of a frame, shown while it is drawn again. */
+.st-screen > img.st-poster.st-poster--last { opacity: 1; filter: saturate(.85); }
+
+/* Over the real design: nothing but a thin line along the top edge, moving. */
+.st-coming.is-over { background: transparent; pointer-events: none; overflow: hidden; }
+.st-coming.is-quiet { background: var(--st-panel); overflow: hidden; }
+.st-updating {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: calc(3px / var(--k, 1));
+  overflow: hidden;
+  background: color-mix(in srgb, var(--st-accent) 18%, transparent);
+}
+.st-updating::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 35%;
+  border-radius: 3px;
+  background: var(--st-accent);
+  animation: st-updating 1.4s cubic-bezier(.65, 0, .35, 1) infinite;
+}
+@keyframes st-updating { from { left: -35%; } to { left: 100%; } }
+/* The page itself, standing in until its picture is drawn: looked at, never used. */
+.st-screen > iframe.st-preview {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .st-updating::after { animation: none; left: 0; width: 100%; opacity: .6; }
+}
+
 /* Somebody is working on this one. */
 .st-coming.is-working { background: var(--st-panel); box-shadow: inset 0 0 0 2px var(--st-accent); }
 .st-coming.is-working .st-progress span { animation-duration: 0.9s; }
@@ -630,8 +731,12 @@ html, body, #root { height: 100%; margin: 0; }
 }
 /* Whatever is inside it, a frame is a rectangle you can see from across the board. Far
    out, where a waiting card is too small to read, this is the only thing that says a
-   frame is there at all. */
-.st-screen { background: var(--st-panel); }
+   frame is there at all.
+
+   A step lighter than the section box it stands in. At the panel's own colour the two
+   were within a shade of each other, and a phone with its chassis left transparent
+   melted into the box behind it. */
+.st-screen { background: var(--st-raise); }
 
 /* ── inspector ───────────────────────────────────────────────────────── */
 
@@ -1014,6 +1119,174 @@ html, body, #root { height: 100%; margin: 0; }
   backdrop-filter: blur(10px);
 }
 .st-fit:hover { border-color: var(--st-edge); background: var(--st-hover); }
+
+/* ── what is on this board ────────────────────────────────────────────────
+ * The board as a list, in the bottom left corner beside the way back out of it: the
+ * sections in order, the frames in each, and one box that searches both their names and
+ * what is written inside them. Shut, it is one tile; a board is for looking at the work,
+ * and a list of eighty names down the side of it is a list in front of the work. */
+/* The wrapper is nothing: it holds the two for the click-away and for stopping a press
+   from reaching the board, and its children are placed against the board itself. */
+.st-contents { display: contents; }
+.st-contents-open { left: 56px; bottom: 12px; z-index: 7; }
+.st-contents-open.is-open { border-color: var(--st-edge); background: var(--st-hover); }
+
+.st-contents-panel {
+  /* Down the left edge, the same height always: from under the tile in the top corner to
+     above the two in the bottom one. */
+  top: 60px;
+  bottom: 60px;
+  left: 12px;
+  z-index: 7;
+  /* Dark whatever the board is set to. It is a panel over the work, in the corner, and
+     a white sheet there at night is a lamp in the eye; the board's own light theme is
+     for the work, not for the furniture around it. `color-scheme` is what makes the
+     scrollbar and the caret inside it come out dark too. */
+  color-scheme: dark;
+  --st-ink: #e6e8ea;
+  --st-muted: #8b9299;
+  --st-faint: #6f767d;
+  --st-line: #2a2e33;
+  --st-soft: #ffffff12;
+  --st-raise: #22262a;
+  --st-field: #0000003d;
+  --st-veil: #1b1e21f5;
+  position: absolute;
+  width: 272px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: var(--st-veil);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 18px 44px var(--st-shade);
+}
+
+.st-contents-find { position: relative; padding: 8px; border-bottom: 1px solid var(--st-line); }
+.st-contents-box {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 24px 0 9px;
+  font: 400 12px/1 inherit;
+  color: var(--st-ink);
+  background: var(--st-field);
+  border: 1px solid var(--st-line);
+  border-radius: 7px;
+}
+.st-contents-box:focus { outline: none; border-color: var(--st-accent); }
+.st-contents-clear {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  border: 0;
+  background: transparent;
+  color: var(--st-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.st-contents-clear:hover { color: var(--st-ink); }
+
+.st-contents-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+/* A bar the width of a hair, in the panel's own grey, on no track at all: a list of
+   eighty names wants to say how far down it is, and nothing more than that. Written the
+   old way on purpose: the board runs in one engine, and `scrollbar-color` there turns
+   the bar into an overlay that is only drawn while the list is actually moving, which is
+   no answer to how far down a list you are. */
+.st-contents-list::-webkit-scrollbar { width: 9px; }
+.st-contents-list::-webkit-scrollbar-track { background: transparent; }
+.st-contents-list::-webkit-scrollbar-thumb {
+  background: #4b525a;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 8px;
+}
+.st-contents-list::-webkit-scrollbar-thumb:hover { background: #626b75; background-clip: padding-box; }
+/* macOS hides a scrollbar until the list is actually moving, and the board cannot
+   override that from a stylesheet. So the list says it goes on in its own way: what is
+   at the bottom edge fades into the panel instead of being cut across the middle of a
+   word. */
+.st-contents-panel::after {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  height: 26px;
+  border-radius: 0 0 11px 11px;
+  background: linear-gradient(to bottom, #1b1e2100, #1b1e21e8);
+  pointer-events: none;
+}
+
+/* A section's own line: its name, how many are in it, and a press that brings the whole
+   of it into the window. */
+.st-contents-head,
+.st-contents-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+.st-contents-head {
+  margin-top: 6px;
+  padding: 5px 7px;
+  color: var(--st-ink);
+}
+.st-contents-head b { font-size: 11px; font-weight: 700; letter-spacing: 0.3px; text-transform: uppercase; }
+.st-contents-head span { font-size: 11px; color: var(--st-faint); font-variant-numeric: tabular-nums; }
+.st-contents-head:hover { background: var(--st-soft); }
+.st-contents-part:first-child .st-contents-head { margin-top: 0; }
+
+.st-contents-row { padding: 5px 7px 5px 14px; color: var(--st-muted); }
+.st-contents-row b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--st-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* What the line is for, when it is an answer to a search: the section it is in, or the
+   words that matched. It gives way first, and never pushes the name out. */
+.st-contents-row span {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--st-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.st-contents-row:hover { background: var(--st-soft); }
+.st-contents-row.is-at { background: var(--st-raise); }
+.st-contents-row.is-at b { color: var(--st-accent); }
+
+.st-contents-what {
+  margin: 8px 0 2px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--st-faint);
+}
+.st-contents-none,
+.st-contents-empty { margin: 6px 7px; font-size: 11px; color: var(--st-faint); }
 
 /* ── what can be done to the chosen frame ─────────────────────────────────
  * Along the bottom, in the middle, and only when something is chosen. */
@@ -2247,9 +2520,9 @@ html, body, #root { height: 100%; margin: 0; }
    transitions while the board is being panned or a frame dragged. */
 .st-world.is-settling .st-frame { transition: left 0.32s cubic-bezier(0.2, 0, 0, 1), top 0.32s cubic-bezier(0.2, 0, 0, 1); }
 .st-world.is-settling .st-frame.is-moving { transition: none; }
-.st-world.is-settling .st-section { transition: top 0.32s cubic-bezier(0.2, 0, 0, 1), height 0.32s cubic-bezier(0.2, 0, 0, 1); }
+.st-world.is-settling .st-section { transition: top 0.32s cubic-bezier(0.2, 0, 0, 1), height 0.32s cubic-bezier(0.2, 0, 0, 1), width 0.32s cubic-bezier(0.2, 0, 0, 1); }
 .st-labels.is-settling .st-frame-bar { transition: left 0.32s cubic-bezier(0.2, 0, 0, 1), top 0.32s cubic-bezier(0.2, 0, 0, 1); }
-.st-labels.is-settling .st-band-bar { transition: top 0.32s cubic-bezier(0.2, 0, 0, 1); }
+.st-labels.is-settling .st-band-bar { transition: left 0.32s cubic-bezier(0.2, 0, 0, 1), top 0.32s cubic-bezier(0.2, 0, 0, 1); }
 
 /* The one button here that takes something away. It reads like every other button
    until the pointer is on it, and then it says what it is about to do. */

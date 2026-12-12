@@ -154,6 +154,9 @@ export async function draw(page, url, { wait = 700, timeout = 60000, still = fal
 // is the honest thing to draw.
 export async function pictures(page, ms = 8000) {
   await page.evaluate(limit => {
+    // A lazy image below the fold is never fetched in a window nobody scrolls, so it is
+    // asked for now: the picture is of the whole page, and the wait is for real loads.
+    for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
     const shots = [...document.images].filter(img => !img.complete || !img.naturalWidth);
     if (!shots.length) return;
     return Promise.race([
@@ -166,9 +169,17 @@ export async function pictures(page, ms = 8000) {
   }, ms).catch(() => {});
   // Decoded, not merely fetched: an image that has loaded is still not on the screen until
   // the browser has turned it into pixels.
-  await page.evaluate(() => Promise.all(
-    [...document.images].map(img => (img.decode ? img.decode().catch(() => {}) : null))
-  )).catch(() => {});
+  //
+  // Capped as well. A lazy image below the fold is never fetched, so its `decode()` never
+  // settles, and a Next.js page lazy-loads every image by default: the wait had no end,
+  // the drawing lane it held never came back, and with both lanes held no web frame on
+  // the board ever got a picture and every one ran live instead.
+  await page.evaluate(limit => Promise.race([
+    Promise.all([...document.images]
+      .filter(img => img.complete && img.naturalWidth)
+      .map(img => (img.decode ? img.decode().catch(() => {}) : null))),
+    new Promise(done => setTimeout(done, limit))
+  ]), Math.min(ms, 3000)).catch(() => {});
 }
 
 // Waiting until the page is the page, and not the thing it shows on the way there.

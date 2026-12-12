@@ -113,9 +113,20 @@ export function createBoard({ studioRoot, boardFile, readJson, writeJson, slug }
     const taken = new Set();
     const out = [];
 
+    // Whether a live route carries a trailing slash is the project's own decision, and it
+    // is settled by asking the dev server rather than by reading its config (live.js). So a
+    // section that remembers `live:/about` has to keep its frame when the project turns out
+    // to serve `/about/`: without this the frame fell out of the section it was put in and
+    // landed, at the end of the first one, every time the spelling went the other way.
+    const other = f => {
+      if (!f.startsWith('live:')) return '';
+      return f.endsWith('/') && f !== 'live:/' ? f.slice(0, -1) : f + '/';
+    };
+    const asKnown = f => (known.has(f) ? f : (known.has(other(f)) ? other(f) : ''));
+
     for (const band of doc.sections) {
       const id = band.id || slug(band.name || 'section');
-      const frames = (band.frames || []).filter(f => known.has(f) && !taken.has(f));
+      const frames = (band.frames || []).map(asKnown).filter(f => f && !taken.has(f));
       frames.forEach(f => taken.add(f));
       out.push({ id, name: band.name || 'Section', frames, saved: true });
     }

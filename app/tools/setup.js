@@ -68,6 +68,20 @@ const readJson = (file, fallback = null) => {
 // the board draws its bar from.
 export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompile, say = () => {} }) {
   const inStudio = (...p) => path.join(studioRoot, ...p);
+  // Where this board's pages go. A folder with more than one board beside it keeps each
+  // board's pages in `pages/<board>/`, so setting up a second board does not drop its
+  // frames in among the first one's. Everything else the folder holds stays shared.
+  const pagesHome = (() => {
+    const stem = path.basename(boardFile || '').replace(/\.(designbook|design)$/i, '');
+    let many = false;
+    try {
+      many = fs.readdirSync(path.dirname(boardFile || studioRoot))
+        .filter(f => !f.startsWith('.') && /\.(designbook|design)$/i.test(f)).length > 1;
+    } catch (_) {}
+    return stem && many ? `pages/${stem}` : 'pages';
+  })();
+  const inPages = (...p) => path.join(studioRoot, ...pagesHome.split('/'), ...p);
+  const pageRel = file => `${pagesHome}/${file}`;
   const tell = (step, message, extra) => say({ step, steps: STEPS, message, ...extra });
 
   // ── 1. what the repo has ────────────────────────────────────────────────
@@ -142,8 +156,8 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
 
   // ── 2. a frame for every screen ─────────────────────────────────────────
 
-  fs.mkdirSync(inStudio('pages'), { recursive: true });
-  const already = fromMarkers(inStudio('pages'));
+  fs.mkdirSync(inPages(), { recursive: true });
+  const already = fromMarkers(inPages());
   const made = [];
   const drawn = [];   // screens the project draws itself, each at an address of ours
   // The whole screen before the pieces it is made of, so a repo bigger than the cap
@@ -163,7 +177,7 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
 
   const globalCss = globalStyles(repoRoot, styles);
   const tailwind = usesTailwind(repoRoot);
-  let serial = highestSerial(inStudio('pages'));
+  let serial = highestSerial(inPages());
 
   // Next draws its own screens, through one route of ours in its own app. Written from
   // the screens found just now, so a screen added since the last scan is in it.
@@ -204,14 +218,14 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
       if (page.why) {
         left.push({ file: screen.file, why: page.why });
       } else {
-        const file = freeName(inStudio('pages'), page.file);
-        fs.writeFileSync(inStudio('pages', file), page.text);
+        const file = freeName(inPages(), page.file);
+        fs.writeFileSync(inPages(file), page.text);
         serial = next;
         made.push({
           id: page.ext === 'astro' ? 'exp:' + file.replace(/\.astro$/, '') : 'canvas:' + file,
           from: screen.file,
           dir: path.dirname(screen.file),
-          file: `pages/${file}`
+          file: pageRel(file)
         });
       }
     }
@@ -234,11 +248,11 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
       ? 'the project draws it itself now, at its own address'
       : whyNotAnyMore(from, { repoRoot, framework });
     if (!why) continue;
-    const page = path.join(inStudio('pages'), file);
+    const page = path.join(inPages(), file);
     try {
       fs.mkdirSync(inStudio('.trash'), { recursive: true });
       fs.renameSync(page, inStudio('.trash', file));
-      retired.push({ file: `pages/${file}`, from, why });
+      retired.push({ file: pageRel(file), from, why });
     } catch (_) {}
   }
   if (retired.length) {
@@ -314,12 +328,12 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
   // frame on it was written by hand, and a second pass finds no route to turn into one. The
   // old test wrote the starter into those folders, where a placeholder screen sits unlisted
   // among real work and reads as something somebody forgot to finish (KNOWN-ISSUES.md 8).
-  if (!made.length && !drawn.length && !hasPages(inStudio('pages'))) {
-    const first = inStudio('pages', '01-screen.astro');
+  if (!made.length && !drawn.length && !hasPages(inPages())) {
+    const first = inPages('01-screen.astro');
     if (!fs.existsSync(first)) {
-      fs.mkdirSync(inStudio('pages'), { recursive: true });
+      fs.mkdirSync(inPages(), { recursive: true });
       fs.writeFileSync(first, STARTER);
-      made.push({ id: 'exp:01-screen', from: '', dir: '', file: 'pages/01-screen.astro' });
+      made.push({ id: 'exp:01-screen', from: '', dir: '', file: pageRel('01-screen.astro') });
     }
   }
 

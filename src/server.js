@@ -117,7 +117,7 @@ async function ensureServer(canvas) {
     return 0;
   }
 
-  const existing = servers.get(canvas.root);
+  const existing = servers.get(canvas.id);
   if (existing) existing.used = Date.now();
   if (existing?.port && await alive(existing.port)) return existing.port;
   if (existing?.starting) return 0;
@@ -130,7 +130,7 @@ async function ensureServer(canvas) {
   }
 
   const entry = { proc: null, port: 0, starting: true, used: Date.now() };
-  servers.set(canvas.root, entry);
+  servers.set(canvas.id, entry);
   log(`[design book] starting for ${canvas.folder}`);
 
   return new Promise(resolve => {
@@ -141,7 +141,7 @@ async function ensureServer(canvas) {
       log(gone || `[design book] vite is missing at ${vite}. Run npm install in ${appDir}.`);
       if (!gone) state.log && state.log.show();
       entry.starting = false;
-      servers.delete(canvas.root);
+      servers.delete(canvas.id);
       return resolve(0);
     }
     log(`[design book] ${NODE} ${vite}`);
@@ -151,12 +151,19 @@ async function ensureServer(canvas) {
       env: nodeEnv({
         STUDIO_ROOT: canvas.root,
         REPO_ROOT: canvas.folder,
+        // Which board, by its file. Two boards can sit beside one `.designbook` folder, and
+        // without this the server took the first file in the folder: opening the second
+        // board brought up the first one. Left out while the file does not exist yet, so a
+        // repo being set up still gets the name the setup pass gives it.
+        ...(fs.existsSync(canvas.file) ? { CANVAS_FILE: canvas.file } : {}),
         STUDIO_PORT: String(5273 + servers.size - 1),
         // Whether the board keeps its own history by committing as you draw. Read here
         // rather than in the board, because the setting is the editor's and the board is
         // a separate process that never sees it. Changing it takes a restart, which is
         // what the setting's description says.
-        STUDIO_HISTORY: vscode.workspace.getConfiguration('designbook').get('saveHistory', true) ? 'on' : 'off'
+        STUDIO_HISTORY: vscode.workspace.getConfiguration('designbook').get('saveHistory', true) ? 'on' : 'off',
+        // And whether each of those commits is then pushed to the branch's remote.
+        STUDIO_PUSH: vscode.workspace.getConfiguration('designbook').get('pushHistory', true) ? 'on' : 'off'
       })
     });
     entry.proc = proc;
@@ -213,7 +220,7 @@ async function ensureServer(canvas) {
     proc.stderr.on('data', onData);
     proc.on('exit', code => {
       log(`[design book] ${canvas.name} server exited with ${code}`);
-      servers.delete(canvas.root);
+      servers.delete(canvas.id);
       done(0);
     });
     setTimeout(() => {

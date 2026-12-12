@@ -5,7 +5,8 @@
 // page the next person opened. That is a sharing problem, and it was solved by reaching
 // across branches, which is a lot of machinery to have running under somebody who is
 // drawing. This does the smaller, plainer thing: whatever branch you are on, a change to
-// the board is committed to that branch, locally, and nothing is ever fetched or pushed.
+// the board is committed to that branch, and then pushed to that same branch's remote, so
+// the remote always has what is on the board. Nothing is ever fetched or merged.
 //
 // THE RULES, each of which is a way the board could otherwise take something that is not
 // its own:
@@ -15,8 +16,15 @@
 //     touching the index, so a change you have staged elsewhere is still staged
 //     afterwards and is never swept into a commit you did not make.
 //   - The branch is never changed, nothing is checked out over your work, nothing is
-//     pushed, nothing is fetched, and no history is rewritten. Going back to an older
-//     state is a new commit on top, not a reset.
+//     fetched, and no history is rewritten. Going back to an older state is a new commit
+//     on top, not a reset.
+//   - A push only ever sends the branch you are on, to its own upstream (or, with none
+//     yet, to a branch of the same name on `origin`, which then becomes its upstream). It
+//     is never forced: when the remote has moved on, the push is refused, the refusal is
+//     said in the log and in the board's state, and the next commit tries again. It never
+//     asks for a password: a remote that wants one is skipped and the reason is said.
+//     Switched off (`designbook.pushHistory`, which reaches here as STUDIO_PUSH=off), the
+//     board commits and keeps it local.
 //   - Nothing is deleted to make room. Going back writes the old files over the current
 //     ones, and the current ones are in the commit that was made a moment before, which
 //     is the whole point of committing on every change.
@@ -49,11 +57,11 @@ const MOST = 50;
 // first character, and the commit was refused for a pathspec with the dot missing off
 // `.designbook`. It only showed on the first entry, and only for that one status, which
 // is why it looked like it worked.
-function git(args, cwd, { timeout = 15000, keep = false } = {}) {
+function git(args, cwd, { timeout = 15000, keep = false, env } = {}) {
   return new Promise(resolve => {
     let proc;
     try {
-      proc = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      proc = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], env: env ? { ...process.env, ...env } : process.env });
     } catch (_) {
       return resolve({ ok: false, out: '', err: 'git could not be started' });
     }
@@ -70,12 +78,19 @@ function git(args, cwd, { timeout = 15000, keep = false } = {}) {
   });
 }
 
-export function createHistory({ boardFile, studioRoot, log = () => {}, debounce = 9000, saving = true }) {
+// A push must never wait on a person: no password prompt, no SSH passphrase prompt. A
+// remote that would ask is answered "no" at once, and the push is reported as not made.
+const QUIET = {
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes'
+};
+
+export function createHistory({ boardFile, studioRoot, log = () => {}, debounce = 9000, saving = true, pushing = true }) {
   let repo = '';          // the repo root, once it is known
   let branch = '';        // the branch as of the last look
   let timer = 0;
   let busy = false;
-  let state = { on: false, why: 'looking for a repo', branch: '', at: 0, saving: false };
+  let state = { on: false, why: 'looking for a repo', branch: '', at: 0, saving: false, pushed: 0, pushWhy: '' };
   const listeners = new Set();
 
   const tell = () => { for (const fn of listeners) fn(state); };
@@ -187,7 +202,42 @@ export function createHistory({ boardFile, studioRoot, log = () => {}, debounce 
     return `${pages.slice(0, 2).join(', ')} and ${pages.length - 2} more`;
   }
 
-  // One commit, of the board's files only.
+  // The branch you are on, sent to its remote. Called after every commit the board makes.
+  //
+  // The branch is read again here rather than trusted from when the board opened, because
+  // somebody may have switched branch since, and the commit just made is on the new one.
+  async function push() {
+    if (!pushing || !repo) return;
+    const head = await git(['rev-parse', '--abbrev-ref', 'HEAD'], repo);
+    const now = head.ok ? head.out : '';
+    if (!now || now === 'HEAD') return set({ pushWhy: 'not on a branch, so nothing to push to' });
+    branch = now;
+    const up = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo);
+    let args;
+    if (up.ok && up.out.includes('/')) {
+      // `origin/feature/x` is the remote `origin` and its branch `feature/x`.
+      const remote = up.out.slice(0, up.out.indexOf('/'));
+      const theirs = up.out.slice(remote.length + 1);
+      args = ['push', '--no-verify', remote, `HEAD:refs/heads/${theirs}`];
+    } else {
+      const remotes = await git(['remote'], repo);
+      if (!(remotes.out || '').split('\n').includes('origin')) {
+        return set({ pushWhy: 'this repo has no remote called origin, so the commits stay here' });
+      }
+      args = ['push', '--no-verify', '--set-upstream', 'origin', `HEAD:refs/heads/${now}`];
+    }
+    const sent = await git(args, repo, { timeout: 60000, env: QUIET });
+    if (sent.ok) {
+      log(`[history] pushed ${now}`);
+      set({ pushed: Date.now(), pushWhy: '' });
+    } else {
+      const why = (sent.err || sent.out || 'the push did not finish').split('\n').filter(Boolean).slice(-2).join(' ');
+      log(`[history] could not push ${now}: ${why}`);
+      set({ pushWhy: why });
+    }
+  }
+
+  // One commit, of the board's files only, then pushed.
   async function save(why) {
     if (!repo || busy) return;
     busy = true;
@@ -212,6 +262,7 @@ export function createHistory({ boardFile, studioRoot, log = () => {}, debounce 
         log(`[history] ${subject}`);
         await learn();
         set({ at: Date.now() });
+        await push();
       } else if (!/nothing to commit|no changes added/i.test(made.err + made.out)) {
         log(`[history] could not commit: ${made.err || made.out}`);
       }
@@ -313,6 +364,7 @@ export function createHistory({ boardFile, studioRoot, log = () => {}, debounce 
         }
         log(`[history] back to ${sha.slice(0, 7)}`);
         set({ at: Date.now() });
+        if (made.ok) await push();
         return { ok: true, at: sha.slice(0, 7) };
       } finally {
         busy = false;

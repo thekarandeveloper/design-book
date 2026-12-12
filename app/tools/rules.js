@@ -87,7 +87,7 @@ function boardLines(boardUses, known) {
   return L;
 }
 
-export function rulesBody({ projectRoot, live, pages, sections, refs, parts, components, styles, tokens, preview, palette, native, board, boardUses }) {
+export function rulesBody({ projectRoot, live, pages, sections, refs, parts, components, styles, tokens, preview, palette, native, board, boardUses, pagesHome = 'pages' }) {
   const L = [];
   // Whether the board's own colours have been folded into a design system block already.
   let boardShown = false;
@@ -313,7 +313,9 @@ export function rulesBody({ projectRoot, live, pages, sections, refs, parts, com
   L.push('### Experiments');
   L.push('');
   L.push('The board is where a thing is tried before it is built. An experiment is an `.astro`');
-  L.push('file in `.designbook/pages/`, and it appears on the board the moment it is saved. The');
+  // A folder with more than one board in it keeps each board's pages apart, so this says
+  // which folder is this board's rather than the one name that used to serve for all.
+  L.push(`file in \`.designbook/${pagesHome}/\`, and it appears on the board the moment it is saved. The`);
   L.push('board compiles it itself, in every project, native or web, so a project needs no Astro');
   L.push('of its own:');
   L.push('');

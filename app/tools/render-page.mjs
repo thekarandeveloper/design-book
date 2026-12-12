@@ -32,10 +32,21 @@ if (!fs.existsSync(studioRoot)) {
 const appDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const astro = new AstroSource({ studioRoot, appDir, log: () => {} });
 
+// `pages/x.astro`, or `pages/<board>/x.astro` in a folder that holds more than one board.
+// A name is kept with its folder, because that is the address the page is served at.
 const pagesDir = path.join(studioRoot, 'pages');
-const names = fs.existsSync(pagesDir)
-  ? fs.readdirSync(pagesDir).filter(f => f.endsWith('.astro')).sort()
-  : [];
+const walk = (at, prefix = '') => {
+  let entries = [];
+  try { entries = fs.readdirSync(at, { withFileTypes: true }); } catch (_) { return []; }
+  const out = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (entry.name.startsWith('.')) continue;
+    if (entry.isDirectory()) out.push(...walk(path.join(at, entry.name), prefix + entry.name + '/'));
+    else if (entry.name.endsWith('.astro')) out.push(prefix + entry.name);
+  }
+  return out;
+};
+const names = walk(pagesDir);
 const wanted = only.length
   ? names.filter(n => only.some(o => n.includes(o.replace(/\.astro$/, ''))))
   : names;
@@ -154,7 +165,9 @@ for (const name of wanted) {
     };
   }).catch(() => ({ w: 0, h: 0, reaches: 0, unknown: [], text: '' }));
 
-  const file = path.join(out, name.replace(/\.astro$/, '') + '.png');
+  // A page from a board's own folder has a slash in its name; the picture is one file, so
+  // the folder becomes part of the file's name rather than a folder to write into.
+  const file = path.join(out, name.replace(/\.astro$/, '').split('/').join('-') + '.png');
   await page.screenshot({ path: file }).catch(() => {});
   await page.close();
 

@@ -28,6 +28,13 @@ Plate.designbook        the board: its name, its sections, its frames
 
 Press the file. The board opens.
 
+The sidebar is the same board as a list. Its three tabs match the board's: **Screens**
+lists every section and the screens in it, with a picture of each, and pressing one zooms
+the board to it; drag a screen to another place or section to move it there. **Design
+system** has the colours (press one to copy it), the type, the spacing, the components and
+the parts. **Moodboard** takes pictures, videos and links dropped on it. The name at the top
+switches to another board.
+
 The first scan reads the repo as it is. A Next, Astro, Vite or SvelteKit app becomes one
 frame per route. An iOS or Android project becomes one frame per screen, drawn from the
 code. Nothing is moved and nothing is rewritten.
@@ -81,9 +88,11 @@ else, so a screen written for a phone can be looked at on a MacBook and back aga
 
 ### 6. History
 
-Every change the board makes is committed, locally, to the branch you are already on, a few
-seconds after you stop. Only the board's own files, named explicitly, and nothing is ever
-fetched or pushed. Whatever you have staged elsewhere stays staged.
+Every change the board makes is committed to the branch you are already on, a few seconds
+after you stop, and pushed to that branch's remote. Only the board's own files, named
+explicitly. Nothing is fetched or merged, and a push is never forced: one the remote refuses
+is skipped and tried again with the next commit. Whatever you have staged elsewhere stays
+staged. **Push History** (`designbook.pushHistory`) off keeps the commits local.
 
 **History**, in the board menu, is that list. Going back writes the old files over the
 current ones and commits on top, so nothing is reset and everything since is still there.
@@ -182,7 +191,8 @@ The skill ships with the extension and is installed into `~/.claude/skills/desig
 ## What it does not do
 
 It does not build your app, run your tests, or open a simulator. It does not rewrite your
-components from a visual edit. It does not push anything anywhere. It does not keep a copy
+components from a visual edit. It pushes nothing but the board's own commits, to the branch
+you are on. It does not keep a copy
 of your work outside the repo.
 
 ## Install

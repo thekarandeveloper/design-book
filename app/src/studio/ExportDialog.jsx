@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { exportFrame } from './api.js';
+import { exportFrame, exportSection } from './api.js';
 
 // What a frame becomes when it leaves the board.
 //
@@ -190,6 +190,118 @@ function Segment({ options, value, onPick }) {
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+// A whole section leaving the board at once.
+const KINDS = [
+  ['pdf', 'PDF', 'One file, a page per screen'],
+  ['sheet', 'One image', 'Every screen in a row with its name, as on the board'],
+  ['images', 'Each screen', 'A picture of every screen, in a folder']
+];
+
+export function SectionExportDialog({ section, count, kind: first, onClose, onDone }) {
+  const [kind, setKind] = useState(first || 'pdf');
+  const [format, setFormat] = useState('png');
+  const [scale, setScale] = useState(2);
+  const [background, setBackground] = useState('page');
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState(null);
+  const [failed, setFailed] = useState('');
+
+  useEffect(() => {
+    const esc = ev => { if (ev.key === 'Escape' && !busy) onClose(); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose, busy]);
+
+  const images = kind === 'images';
+  const canBeClear = format === 'png' || format === 'webp';
+
+  const run = async () => {
+    setBusy(true);
+    setFailed('');
+    setMade(null);
+    try {
+      const res = await exportSection(section.id, {
+        kind,
+        format: images ? format : 'png',
+        scale,
+        background: images && canBeClear ? background : background === 'transparent' ? 'page' : background,
+        dark: document.documentElement.dataset.theme !== 'light'
+      });
+      if (res.error) throw new Error(res.error);
+      setMade(res);
+      onDone(res);
+    } catch (err) {
+      setFailed(err.message || 'That did not work. The board log says why.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="st-overlay" onClick={busy ? undefined : onClose}>
+      <div className="st-export" onClick={e => e.stopPropagation()}>
+        <header>
+          <div>
+            <b>Export section</b>
+            <span>{section.name} &middot; {count} screen{count === 1 ? '' : 's'}</span>
+          </div>
+          <button className="st-close" onClick={onClose} disabled={busy} title="Close (Escape)">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                 strokeWidth="1.9" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </header>
+
+        <Row label="As">
+          <Segment options={KINDS.map(([id, label, note]) => ({ id, label, note }))} value={kind} onPick={setKind} />
+        </Row>
+
+        {images ? (
+          <Row label="Format">
+            <Segment
+              options={FORMATS.filter(([id]) => id !== 'pdf').map(([id, label, note]) => ({ id, label, note }))}
+              value={format}
+              onPick={setFormat}
+            />
+          </Row>
+        ) : null}
+
+        <Row label="Size">
+          <Segment options={SCALES.slice(0, 3).map(([n, label]) => ({ id: n, label }))} value={scale} onPick={setScale} />
+        </Row>
+
+        {images ? (
+          <Row label="Behind">
+            <Segment
+              options={BACKGROUNDS.map(([id, label]) => ({ id, label, off: id === 'transparent' && !canBeClear }))}
+              value={background}
+              onPick={setBackground}
+            />
+          </Row>
+        ) : null}
+
+        <footer>
+          <span className="st-out">{KINDS.find(k => k[0] === kind)[2]}</span>
+          <span className="st-grow" />
+          <button className="st-btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="st-btn st-btn--go" disabled={busy} onClick={run}>
+            {busy ? `Drawing ${count} screens...` : 'Export'}
+          </button>
+        </footer>
+
+        {made ? (
+          <p className="st-note-line">
+            {made.file.split('/').slice(-1)[0]} written, {kb(made.bytes)}. It is in Finder.
+          </p>
+        ) : null}
+        {failed ? <p className="st-note-line st-bad">{failed}</p> : null}
+        {busy ? <p className="st-note-line">Each screen is opened and drawn in turn, so a big section takes a minute.</p> : null}
+      </div>
     </div>
   );
 }

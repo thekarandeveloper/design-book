@@ -280,6 +280,36 @@ ok('the other work is left where it was, unstaged',
   (await run(['diff', '--name-only', '--', 'README.md'], hrepo)) === 'README.md',
   await run(['diff', '--name-only', '--', 'README.md'], hrepo));
 on.stop();
+ok('on, with no remote: says the commits stay here', /no remote called origin/.test(on.state.pushWhy), on.state.pushWhy);
+
+// Pushing: every commit the board makes goes to the branch's remote, and off keeps it local.
+const remoteRepo = path.join(temp, 'history-remote.git');
+await run(['init', '-q', '--bare', remoteRepo], temp);
+await run(['remote', 'add', 'origin', remoteRepo], hrepo);
+const remoteHead = () => run(['rev-parse', '--verify', '-q', 'refs/heads/main'], remoteRepo);
+
+const quiet = createHistory({ boardFile: board, studioRoot: path.join(hrepo, '.designbook'), saving: true, pushing: false, debounce: 30 });
+await quiet.start();
+makeChange(3);
+quiet.touched();
+await new Promise(r => setTimeout(r, 900));
+ok('push off: the board commits but sends nothing', (await remoteHead()) === '', await remoteHead());
+quiet.stop();
+
+const loud = createHistory({ boardFile: board, studioRoot: path.join(hrepo, '.designbook'), saving: true, pushing: true, debounce: 30 });
+await loud.start();
+makeChange(4);
+loud.touched();
+await new Promise(r => setTimeout(r, 1500));
+const local = await run(['rev-parse', 'HEAD'], hrepo);
+ok('push on: the remote has the board\'s latest commit', (await remoteHead()) === local, `${await remoteHead()} vs ${local}`);
+ok('push on: and the branch now tracks it', (await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo)) === 'origin/main',
+  await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo));
+makeChange(5);
+loud.touched();
+await new Promise(r => setTimeout(r, 1500));
+ok('push on: the next commit follows it there', (await remoteHead()) === (await run(['rev-parse', 'HEAD'], hrepo)));
+loud.stop();
 
 // ── a page, compiled and served the way the board serves it ────────────────
 

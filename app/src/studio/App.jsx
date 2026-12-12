@@ -54,6 +54,17 @@ export function App() {
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
+  // The sidebar in the editor shows the same three views and the same frames, so it is
+  // told which view is up and which frame is chosen, and follows the board as it moves.
+  const viewNow = useRef(route.view);
+  viewNow.current = route.view;
+  useEffect(() => { ask({ type: 'view', view: route.view }); }, [route.view]);
+  useEffect(() => { ask({ type: 'selected', id: selected || '' }); }, [selected]);
+  // Said once, when the board has its frames: anything asked before that is held by the
+  // editor and sent now.
+  const loaded = !!studio;
+  useEffect(() => { if (loaded) ask({ type: 'ready' }); }, [loaded]);
+
   useEffect(() => {
     const on = ev => {
       const msg = ev.data;
@@ -61,6 +72,18 @@ export function App() {
       if (msg.type === 'route' && typeof msg.route === 'string') go(msg.route);
       if (msg.type === 'theme') setTheme(msg.theme === 'dark' ? 'dark' : 'light');
       if (msg.type === 'reload') reload();
+      // The sidebar asked for a frame while another view is up. The board is not drawn
+      // there, so it is put back first and given the frame to land on as it comes up;
+      // on the board itself the board answers the same message on its own.
+      // The frame is also remembered as the one to land on, which is what makes it work
+      // while the board is still loading or on another view: it lands as the board comes up.
+      if ((msg.type === 'focusFrame' || msg.type === 'focusSection') && typeof msg.id === 'string') {
+        if (viewNow.current !== 'pages') {
+          go('/pages');
+          if (msg.type === 'focusSection') setTimeout(() => window.postMessage(msg, '*'), 400);
+        }
+        if (msg.type === 'focusFrame') setFocus(msg.id);
+      }
     };
     window.addEventListener('message', on);
     return () => window.removeEventListener('message', on);
