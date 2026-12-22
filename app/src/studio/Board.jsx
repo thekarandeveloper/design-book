@@ -912,8 +912,16 @@ export function Board({
           // worth of it left. A name is never written on the box before it: when the gap
           // runs out it comes down onto its own box's top edge, over its own padding,
           // which is its own ground.
-          const before = shown[i - 1];
-          const lid = before ? view.y + (before.y + before.height) * view.k + 2 : -Infinity;
+          //
+          // Only a box really above this one counts: overlapping it across and ending
+          // above its top. With sections side by side the one before in the list is the
+          // neighbour to the left, whose bottom is far below this top, and every name
+          // after the first was pushed down onto its own box's edge.
+          const lid = shown.reduce((most, b) => {
+            if (b === band || b.y + b.height > band.y) return most;
+            if (b.x >= band.x + band.width || b.x + b.width <= band.x) return most;
+            return Math.max(most, view.y + (b.y + b.height) * view.k + 2);
+          }, -Infinity);
           const at = Math.max(top - bar - 8, Math.min(lid, top + 4));
           // Off the window, or more name than box: a word wider than the thing it names
           // is a word across the work.
