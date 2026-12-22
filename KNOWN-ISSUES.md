@@ -265,3 +265,13 @@ it, then delete it from here.
 
 ### Sakhi-Web board tab went blank navy with no board in it; the server on 5273 was serving the board fine, so the iframe never came up or lost its server. A 12s watchdog with Reload now covers it, root cause not found
 2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/09-Designbook
+
+### export and check served an exp: astro page's old <style> colours after the page file changed, while an imported part's change did show
+2026-12-12 · v0.75.0 · ~/Documents/Rachna-Labs/12-Dev-Kit/.designbook
+
+### frame/delete ignored a page path ("pages/01-life.astro") and answered nothing; only the frame id ("exp:01-life") deleted it
+2026-12-14 · v0.75.0 · ~/Documents/Life
+
+### opening a board whose server was already running on another port left the board stuck on loading: the extension wrote a new .port with nothing listening on it, and reopening the file did not start a server
+2026-12-14 · v0.75.0 · ~/Documents/Life
+
