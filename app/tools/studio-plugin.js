@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { LiveSource, discoverRoutes, routeTitle, routeSource, resolveRoutes } from './live.js';
-import { readProject, readCustomProperties, groupTokens, writeCustomProperty } from './project.js';
+import { readProject, readCustomProperties, groupTokens, writeCustomProperty, walkProject } from './project.js';
 import {
   previewState, enablePreview, disablePreview, ROUTE as PREVIEW_ROUTE,
   writeExperimentRoute, removeExperimentRoute, experimentState, EXPERIMENT_ROUTE
@@ -189,6 +189,20 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // A page that answered once answers again: asking costs a full render on the dev server,
   // and the board asks for every frame it can see. A page that did not is asked again
   // soon, because it is probably still starting up.
+  // How many HTML files the project has, outside the board's own folder. Counted once
+  // per server, because it is a walk of the repo, and only to know whether to ask.
+  let htmlCounted = null;
+  function htmlCount() {
+    if (htmlCounted !== null) return htmlCounted;
+    let n = 0;
+    try {
+      walkProject(repoRoot, (full, rel, base) => {
+        if (/\.html?$/i.test(base) && !full.startsWith(studioRoot + path.sep)) n++;
+      });
+    } catch (_) {}
+    return (htmlCounted = n);
+  }
+
   async function served(url) {
     const seen = readyCache.get(url);
     const age = seen ? Date.now() - seen.at : Infinity;
@@ -1251,7 +1265,11 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
         debounce: Number(process.env.STUDIO_HISTORY_DEBOUNCE) || 4000,
         // The editor's `designbook.saveHistory`, handed over when this server was started.
         // Unset means on, so a board run straight from the command line behaves as before.
-        saving: process.env.STUDIO_HISTORY !== 'off',
+        // And the board's own `"history": "off"`, a mode chosen on the board itself.
+        saving: process.env.STUDIO_HISTORY !== 'off' && readBoard().history !== 'off',
+        offWhy: () => (process.env.STUDIO_HISTORY === 'off'
+          ? 'history is off in settings (designbook.saveHistory)'
+          : 'history is off for this board'),
         // The editor's `designbook.pushHistory`. Unset means on.
         pushing: process.env.STUDIO_PUSH !== 'off'
       });
@@ -1598,7 +1616,13 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
 
           // The board's own history on the branch you are on.
           if (route === '/history' && req.method === 'GET') {
-            return send({ ...history.state, ...(await history.list()) });
+            return send({
+              ...history.state, ...(await history.list()),
+              // Whether this board has history switched off, and whether the editor's
+              // setting has it off for every board (which the board cannot turn back on).
+              boardOff: readBoard().history === 'off',
+              settingOff: process.env.STUDIO_HISTORY === 'off'
+            });
           }
           if (route === '/history/revert' && req.method === 'POST') {
             const { sha } = await body();
@@ -1703,7 +1727,20 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               }),
               sections: listSections(pages).map(({ id, name, frames }) => ({ id, name, frames })),
               // Sections side by side ('across', the default) or one under another ('down').
-              arrange: readBoard().arrange === 'down' ? 'down' : 'across',
+              // Unchosen, a board of phone screens stacks its sections and anything wider
+              // puts them side by side: a row of phones reads across, a row of desktop
+              // pages runs off the edge of any screen.
+              arrange: (() => {
+                const doc = readBoard();
+                if (doc.arrange === 'down' || doc.arrange === 'across') return doc.arrange;
+                const sized = pages.filter(p => p.frame && p.frame.width);
+                const phones = sized.filter(p => p.frame.width <= 600).length;
+                return sized.length && phones * 2 >= sized.length ? 'down' : 'across';
+              })(),
+              // The question the board asks once: put the project's HTML files on it?
+              // Unanswered and the project has some, the board asks.
+              scanHtml: typeof readBoard().scanHtml === 'boolean' ? readBoard().scanHtml : null,
+              htmlFiles: htmlCount(),
               refs: listRefs().length,
               live: {
                 configured: !!liveConfig(),
@@ -1853,6 +1890,8 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
                 boardFile: boardPath(),
                 name: path.basename(repoRoot).replace(/^\d+-/, ''),
                 canCompile,
+                // A board that said no to the project's HTML files is not given them.
+                html: readBoard().scanHtml !== false,
                 say: tell
               });
               // The board file exists now, so everything derived from it can be written:
@@ -2213,15 +2252,24 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             return send({ ok: true });
           }
 
-          // How the sections sit on the board: side by side or one under another. A choice
-          // about the whole board, kept in the board file so it looks the same for everyone.
-          if (route === '/arrange' && req.method === 'PUT') {
-            const { arrange } = await body();
+          // The board's own modes, kept in the board file so they are the same for everyone
+          // who opens it: how the sections sit (`arrange`), whether every change is
+          // committed (`history`), and whether this board wants the project's HTML files
+          // (`scanHtml`, the answer to the question the board asks once).
+          if ((route === '/settings' || route === '/arrange') && req.method === 'PUT') {
+            const asked = await body();
             const doc = readBoard();
-            doc.arrange = arrange === 'down' ? 'down' : 'across';
+            if ('arrange' in asked) doc.arrange = asked.arrange === 'down' ? 'down' : 'across';
+            if ('history' in asked) {
+              if (asked.history === 'off') doc.history = 'off'; else delete doc.history;
+            }
+            if ('scanHtml' in asked) doc.scanHtml = !!asked.scanHtml;
             writeBoard(doc);
             ownSave = textOf(boardPath());
-            return send({ ok: true, arrange: doc.arrange });
+            if ('history' in asked && process.env.STUDIO_HISTORY !== 'off') {
+              await history.setSaving(asked.history !== 'off');
+            }
+            return send({ ok: true, arrange: doc.arrange, history: doc.history || 'on', scanHtml: doc.scanHtml });
           }
 
           if (route === '/sections') {

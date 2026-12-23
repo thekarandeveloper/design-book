@@ -72,7 +72,10 @@ export const putPositions = frames => send('/__api/positions', 'PUT', { frames }
 export const getSections = () => json('/__api/sections').then(r => r.sections);
 export const putSections = sections => send('/__api/sections', 'PUT', { sections });
 // Sections side by side ('across') or one under another ('down').
-export const putArrange = arrange => send('/__api/arrange', 'PUT', { arrange });
+export const putArrange = arrange => send('/__api/settings', 'PUT', { arrange });
+// The board's own modes, saved in its file: `arrange`, `history` ('on' or 'off') and
+// `scanHtml` (whether this board wants the project's HTML files).
+export const putSettings = patch => send('/__api/settings', 'PUT', patch);
 // One frame to another section, or to another place in its own. `after` is a frame to
 // land behind, `to` a place counted from the left, or 'start' or 'end'.
 export const moveFrame = (page, where) => send('/__api/frame/move', 'POST', { page, ...where });

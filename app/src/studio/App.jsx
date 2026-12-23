@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useHash, parseRoute, go } from './useHash.js';
-import { find, getStudio, newFrame, onStudioChanged, runSetup, onSetupStep, reloadBoard } from './api.js';
+import { find, getStudio, newFrame, onStudioChanged, runSetup, onSetupStep, reloadBoard, putSettings } from './api.js';
 import { FRAME_GROUPS } from './frames.js';
 import { PagesBoard } from './PagesBoard.jsx';
 import { Moodboard } from './Moodboard.jsx';
@@ -147,6 +147,12 @@ export function App() {
           added is not on the board until something looks for it. This looks. */}
       {!studio.setup?.needed ? <Rescan onDone={reload} /> : null}
 
+      {/* Asked once per board: the project has HTML files, and nobody has said yet
+          whether this board wants them. */}
+      {!studio.setup?.needed && studio.scanHtml === null && studio.htmlFiles > 0
+        ? <AskScan count={studio.htmlFiles} board={studio.root} onAnswered={reload} />
+        : null}
+
       {/* Floating, so the whole window belongs to the work and the controls sit over it. */}
       <header className="st-bar">
         {editing ? (
@@ -196,6 +202,37 @@ function AddHere({ what }) {
 // It is the setup pass run a second time, which is safe: a screen already on the board
 // keeps the page it has, edits and all, and only what is new is converted. So the answer
 // to "I added three screens" is this button, and the answer is three new frames.
+// The question, once per board: put every HTML file in the project on it, or not.
+//
+// Yes is saved and the scan runs at once, through the same button as a rescan, so it
+// shows the same progress. No is saved too, and a scan from then on leaves the HTML
+// files out (a frame already made from one stays). Not now asks again next time.
+function AskScan({ count, board, onAnswered }) {
+  const key = 'st-askscan:' + board;
+  const [gone, setGone] = useState(() => { try { return sessionStorage.getItem(key) === '1'; } catch (_) { return false; } });
+  if (gone) return null;
+  const later = () => { try { sessionStorage.setItem(key, '1'); } catch (_) {} setGone(true); };
+  const answer = async yes => {
+    setGone(true);
+    await putSettings({ scanHtml: yes }).catch(() => {});
+    if (yes) window.dispatchEvent(new Event('st-rescan'));
+    else onAnswered && onAnswered();
+  };
+  return (
+    <div className="st-askscan" role="dialog" aria-label="Scan the project's HTML files">
+      <p>
+        <b>Scan this project's HTML files?</b>
+        <span>{count} {count === 1 ? 'file' : 'files'} found. Each becomes a frame on this board.</span>
+      </p>
+      <div className="st-askscan-do">
+        <button className="st-btn st-btn--go" onClick={() => answer(true)}>Scan them</button>
+        <button className="st-btn" onClick={later}>Not now</button>
+        <button className="st-btn" onClick={() => answer(false)}>Never for this board</button>
+      </div>
+    </div>
+  );
+}
+
 function Rescan({ onDone }) {
   const [running, setRunning] = useState(false);
   const [step, setStep] = useState(null);
@@ -249,6 +286,15 @@ function Rescan({ onDone }) {
       setTimeout(() => window.location.reload(), 400);
     }
   };
+
+  // Started from elsewhere on the board too: the question about the HTML files.
+  const runRef = useRef(null);
+  runRef.current = run;
+  useEffect(() => {
+    const go = () => runRef.current && runRef.current();
+    window.addEventListener('st-rescan', go);
+    return () => window.removeEventListener('st-rescan', go);
+  }, []);
 
   const lines = Object.keys(found).sort().map(key => found[key]);
 

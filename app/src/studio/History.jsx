@@ -10,7 +10,7 @@
 // and commits that, so nothing is lost and the state you left is itself in the list.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { boardHistory, boardRevert, onHistory } from './api.js';
+import { boardHistory, boardRevert, onHistory, putSettings } from './api.js';
 
 // Telling the editor something, the way the rest of the board does.
 const ask = message => window.parent.postMessage(message, '*');
@@ -64,6 +64,20 @@ export function History({ inline }) {
 
   const commits = state.commits || [];
 
+  // No-history mode for this board: nothing is committed while it is off, and the board
+  // is still saved to disk as you draw. The editor's own setting, when it is off, is
+  // off for every board and is not something a board can turn back on.
+  const [switching, setSwitching] = useState(false);
+  const flip = async () => {
+    setSwitching(true);
+    try {
+      await putSettings({ history: state.boardOff ? 'on' : 'off' });
+      read();
+    } finally {
+      setSwitching(false);
+    }
+  };
+
   // The list, which is the whole of it. The same list whether it is opening from its own
   // button or sitting inside the board's menu, because it is the same thing.
   const list = (
@@ -73,6 +87,13 @@ export function History({ inline }) {
           ? <>Saved to <b>{state.branch}</b> on this machine. Nothing is pushed.</>
           : state.why || 'No history for this board.'}
       </p>
+
+      {!state.settingOff ? (
+        <label className="st-history-mode">
+          <input type="checkbox" checked={!state.boardOff} disabled={switching} onChange={flip} />
+          <span>Save history for this board</span>
+        </label>
+      ) : null}
 
       {state.on && !commits.length ? (
         <p className="st-history-none">Nothing saved yet. The next change to the board starts it.</p>

@@ -66,7 +66,7 @@ const readJson = (file, fallback = null) => {
 
 // The whole pass. `say` is given one object per piece of real work done, which is what
 // the board draws its bar from.
-export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompile, say = () => {} }) {
+export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompile, html = true, say = () => {} }) {
   const inStudio = (...p) => path.join(studioRoot, ...p);
   // Where this board's pages go. A folder with more than one board beside it keeps each
   // board's pages in `pages/<board>/`, so setting up a second board does not drop its
@@ -119,6 +119,10 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
     if (framework && insideRoutes(rel)) return;
 
     if (SCREEN.test(base)) {
+      // This board said no to the project's HTML files. Nothing is taken off the board
+      // for it: a frame already made from one stays, because an HTML file is never a
+      // reason to retire a frame (see whyNotAnyMore).
+      if (!html) return;
       const why = notAPage(full);
       if (why) left.push({ file: rel, why });
       else screens.push({ file: rel, full });

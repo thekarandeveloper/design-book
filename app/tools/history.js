@@ -85,7 +85,7 @@ const QUIET = {
   GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -o BatchMode=yes'
 };
 
-export function createHistory({ boardFile, studioRoot, log = () => {}, debounce = 9000, saving = true, pushing = true }) {
+export function createHistory({ boardFile, studioRoot, log = () => {}, debounce = 9000, saving = true, pushing = true, offWhy = () => 'history is off in settings (designbook.saveHistory)' }) {
   let repo = '';          // the repo root, once it is known
   let branch = '';        // the branch as of the last look
   let timer = 0;
@@ -272,17 +272,31 @@ export function createHistory({ boardFile, studioRoot, log = () => {}, debounce 
     }
   }
 
+  let found = false;
   return {
     get state() { return state; },
+
+    // Turned on or off for this board while it is open, from the board itself (the
+    // board file's `"history": "off"`). Off stops the commits at once; on starts from a
+    // commit of whatever is different now, the same as opening the board does.
+    async setSaving(next) {
+      saving = !!next;
+      clearTimeout(timer);
+      if (!found) return;
+      if (!saving) return set({ on: false, why: 'history is off for this board' });
+      if (!(await find())) return;
+      await save('history turned on');
+    },
     onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
 
     async start() {
       if (!(await find())) return;
+      found = true;
       // Switched off: the repo has been found, so an existing history can still be listed
       // and gone back to, but nothing is written on its own.
       if (!saving) {
-        log('[design book] history is off (designbook.saveHistory), so nothing is committed');
-        return set({ on: false, why: 'history is off in settings (designbook.saveHistory)' });
+        log('[design book] history is off, so nothing is committed');
+        return set({ on: false, why: offWhy() });
       }
       // Whatever was already different when the board opened is the first commit, so the
       // history starts from a known place rather than from whenever the next edit lands.

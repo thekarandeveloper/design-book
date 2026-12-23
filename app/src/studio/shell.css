@@ -2831,3 +2831,40 @@ html, body, #root { height: 100%; margin: 0; }
 }
 .st-el-go:hover { filter: brightness(1.08); }
 .st-el-go:disabled, .st-act:disabled { opacity: 0.5; cursor: default; }
+
+/* The question about the project's HTML files, asked once per board: a card under the
+   top bar, in the bar's own material, out of the way of the work. */
+.st-askscan {
+  position: absolute;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--st-line);
+  border-radius: 12px;
+  background: var(--st-veil);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px var(--st-shade);
+  color: var(--st-ink);
+  font-size: 12px;
+}
+.st-askscan p { display: grid; gap: 2px; margin: 0; }
+.st-askscan b { font-weight: 600; }
+.st-askscan span { color: var(--st-muted); }
+.st-askscan-do { display: flex; gap: 6px; white-space: nowrap; }
+
+/* No-history mode, at the top of the history list. */
+.st-history-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--st-ink);
+  cursor: pointer;
+}
+.st-history-mode input { accent-color: var(--st-accent); margin: 0; }
