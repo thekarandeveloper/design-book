@@ -259,10 +259,21 @@ ok('off: and says why', /off in settings/.test(off.state.why), off.state.why);
 ok('off: the work is still on disk', fs.existsSync(path.join(hrepo, '.designbook', 'pages', '01-a.html')));
 off.stop();
 
+const commits = () => run(['rev-list', '--count', 'HEAD'], hrepo);
+const settle = (ms = 900) => new Promise(r => setTimeout(r, ms));
+
+// Opening a board is not a change. The first open of a board used to commit the whole
+// board as "Design Book: opened", on whatever branch was checked out (KNOWN-ISSUES,
+// 2026-12-15).
 const on = createHistory({ boardFile: board, studioRoot: path.join(hrepo, '.designbook'), saving: true, debounce: 30 });
 await on.start();
-ok('on: opening the board is the first commit', (await run(['rev-list', '--count', 'HEAD'], hrepo)) === String(Number(before) + 1),
-  `was ${before}, now ${await run(['rev-list', '--count', 'HEAD'], hrepo)}`);
+await settle(200);
+ok('on: opening the board alone commits nothing', (await commits()) === before,
+  `was ${before}, now ${await commits()}`);
+on.touched();
+await settle();
+ok('on: nor does a touch that changed nothing since it opened', (await commits()) === before,
+  `was ${before}, now ${await commits()}`);
 
 // The promise at the top of history.js: only the board's own files, named explicitly.
 // An empty pathspec means "everything" to git, so a board that cannot work out its own
@@ -270,15 +281,34 @@ ok('on: opening the board is the first commit', (await run(['rev-list', '--count
 fs.writeFileSync(path.join(hrepo, 'README.md'), 'somebody else was working here\n');
 makeChange(2);
 on.touched();
-await new Promise(r => setTimeout(r, 900));
+await settle();
+ok('on: the first real change is the first commit', (await commits()) === String(Number(before) + 1),
+  `was ${before}, now ${await commits()}`);
 const touched = await run(['show', '--name-only', '--pretty=format:', 'HEAD'], hrepo);
 ok('on: and never commits a file that is not the board\'s', !/README/.test(touched), touched.replace(/\n/g, ' '));
 ok('on: while still committing its own', /01-a\.html/.test(touched), touched.replace(/\n/g, ' '));
+ok('on: and marks the commit as the board\'s', /Design-Book: yes/.test(await run(['log', '-1', '--format=%B'], hrepo)));
 // Unstaged and uncommitted: `git diff` names a file only when the working tree differs
 // from the index, so naming it proves the board neither staged nor committed it.
 ok('the other work is left where it was, unstaged',
   (await run(['diff', '--name-only', '--', 'README.md'], hrepo)) === 'README.md',
   await run(['diff', '--name-only', '--', 'README.md'], hrepo));
+
+// `gen/` is one of the board's folders, and running a script in it leaves bytecode beside
+// it. None of that, nor Finder's litter, nor anything the repo ignores, is the board's work.
+fs.mkdirSync(path.join(hrepo, '.designbook', 'gen', '__pycache__'), { recursive: true });
+fs.writeFileSync(path.join(hrepo, '.designbook', 'gen', 'make.py'), 'print(1)\n');
+fs.writeFileSync(path.join(hrepo, '.designbook', 'gen', '__pycache__', 'make.cpython-312.pyc'), 'bytecode');
+fs.writeFileSync(path.join(hrepo, '.designbook', 'gen', 'old.pyc'), 'bytecode');
+fs.writeFileSync(path.join(hrepo, '.designbook', 'pages', '.DS_Store'), 'finder');
+fs.writeFileSync(path.join(hrepo, '.designbook', 'gen', 'secret.txt'), 'ignored');
+fs.writeFileSync(path.join(hrepo, '.git', 'info', 'exclude'), '.designbook/gen/secret.txt\n');
+on.touched();
+await settle();
+const genCommit = await run(['show', '--name-only', '--pretty=format:', 'HEAD'], hrepo);
+ok('gen: the script is committed', /gen\/make\.py/.test(genCommit), genCommit.replace(/\n/g, ' '));
+ok('gen: __pycache__ and .pyc are not', !/pyc|__pycache__/.test(genCommit), genCommit.replace(/\n/g, ' '));
+ok('gen: nor .DS_Store, nor an ignored file', !/DS_Store|secret/.test(genCommit), genCommit.replace(/\n/g, ' '));
 on.stop();
 ok('on, with no remote: says the commits stay here', /no remote called origin/.test(on.state.pushWhy), on.state.pushWhy);
 
@@ -292,24 +322,91 @@ const quiet = createHistory({ boardFile: board, studioRoot: path.join(hrepo, '.d
 await quiet.start();
 makeChange(3);
 quiet.touched();
-await new Promise(r => setTimeout(r, 900));
+await settle();
 ok('push off: the board commits but sends nothing', (await remoteHead()) === '', await remoteHead());
 quiet.stop();
 
+// Pushing a branch sends every commit the remote does not have. Here that includes the
+// person's own first commit, which nobody has pushed, so the board must not push at all.
 const loud = createHistory({ boardFile: board, studioRoot: path.join(hrepo, '.designbook'), saving: true, pushing: true, debounce: 30 });
 await loud.start();
 makeChange(4);
 loud.touched();
-await new Promise(r => setTimeout(r, 1500));
-const local = await run(['rev-parse', 'HEAD'], hrepo);
-ok('push on: the remote has the board\'s latest commit', (await remoteHead()) === local, `${await remoteHead()} vs ${local}`);
-ok('push on: and the branch now tracks it', (await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo)) === 'origin/main',
-  await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo));
+await settle(1500);
+ok('push on: a commit that is not the board\'s is never pushed', (await remoteHead()) === '', await remoteHead());
+ok('push on: and the board says it waits', /own commits are not pushed/.test(loud.state.pushWhy), loud.state.pushWhy);
+
+// Once the person has pushed their own work, what is left is the board's, and it goes.
+await run(['push', '-q', 'origin', 'HEAD~2:refs/heads/main'], hrepo);
 makeChange(5);
 loud.touched();
-await new Promise(r => setTimeout(r, 1500));
+await settle(1500);
+const local = await run(['rev-parse', 'HEAD'], hrepo);
+ok('push on: with only board commits ahead, the remote gets them', (await remoteHead()) === local, `${await remoteHead()} vs ${local}`);
+ok('push on: and the branch now tracks it', (await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo)) === 'origin/main',
+  await run(['rev-parse', '--abbrev-ref', '@{u}'], hrepo));
+makeChange(6);
+loud.touched();
+await settle(1500);
 ok('push on: the next commit follows it there', (await remoteHead()) === (await run(['rev-parse', 'HEAD'], hrepo)));
+
+// With an upstream, the same rule: a person's commit sitting unpushed holds the push.
+await run(['commit', '-qm', 'my own work', '--', 'README.md'], hrepo);
+const sentBefore = await remoteHead();
+makeChange(7);
+loud.touched();
+await settle(1500);
+ok('push on: a person\'s unpushed commit holds the board\'s push', (await remoteHead()) === sentBefore,
+  `${await remoteHead()} vs ${sentBefore}`);
+// A commit that only borrows the board's name is still the person's.
+await run(['push', '-q', 'origin', 'HEAD:refs/heads/main'], hrepo);
+fs.writeFileSync(path.join(hrepo, 'README.md'), 'more of my own\n');
+await run(['commit', '-qm', 'Design Book: not really', '--', 'README.md'], hrepo);
+const sentThen = await remoteHead();
+makeChange(8);
+loud.touched();
+await settle(1500);
+ok('push on: a commit named like the board\'s but touching other files is not pushed', (await remoteHead()) === sentThen,
+  `${await remoteHead()} vs ${sentThen}`);
 loud.stop();
+
+// A feature branch that does not carry the board: the board does not move itself onto it.
+// This is the 2026-12-15 incident, on a branch with an open pull request.
+const frepo = path.join(temp, 'history-feature');
+fs.mkdirSync(frepo, { recursive: true });
+await run(['init', '-q', '-b', 'main'], frepo);
+await run(['config', 'user.email', 'selftest@example.com'], frepo);
+await run(['config', 'user.name', 'selftest'], frepo);
+fs.writeFileSync(path.join(frepo, 'README.md'), 'a repo\n');
+await run(['add', '-A'], frepo);
+await run(['commit', '-qm', 'first'], frepo);
+await run(['checkout', '-q', '-b', 'karan/enhancement/thing'], frepo);
+const fboard = path.join(frepo, 'Board.designbook');
+const fChange = n => {
+  fs.mkdirSync(path.join(frepo, '.designbook', 'pages'), { recursive: true });
+  fs.writeFileSync(fboard, JSON.stringify({ sections: [], n }));
+  fs.writeFileSync(path.join(frepo, '.designbook', 'pages', '01-a.html'), `<p>${n}</p>`);
+};
+const fcount = () => run(['rev-list', '--count', 'HEAD'], frepo);
+fChange(1);
+const feat = createHistory({ boardFile: fboard, studioRoot: path.join(frepo, '.designbook'), saving: true, debounce: 30 });
+await feat.start();
+fChange(2);
+feat.touched();
+await settle();
+ok('feature branch without the board: no commit', (await fcount()) === '1', `now ${await fcount()}`);
+ok('feature branch without the board: says why', /does not carry the board/.test(feat.state.holdWhy), feat.state.holdWhy);
+ok('feature branch without the board: nothing is staged either',
+  (await run(['diff', '--cached', '--name-only'], frepo)) === '', await run(['diff', '--cached', '--name-only'], frepo));
+// Somebody chose to put the board on this branch: from then on it is the board's to keep.
+await run(['add', '-A'], frepo);
+await run(['commit', '-qm', 'board on this branch'], frepo);
+fChange(3);
+feat.touched();
+await settle();
+ok('feature branch carrying the board: history works', (await fcount()) === '3', `now ${await fcount()}`);
+ok('feature branch carrying the board: and the hold is lifted', feat.state.holdWhy === '', feat.state.holdWhy);
+feat.stop();
 
 // ── a page, compiled and served the way the board serves it ────────────────
 
