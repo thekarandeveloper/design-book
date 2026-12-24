@@ -8,6 +8,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+const { modeOf, stricter } = require('../app/tools/keepmode.cjs');
 const state = require('./state');
 const { isDir } = require('./boards');
 
@@ -200,7 +201,12 @@ async function freePort(from) {
 // had turned history off before its board was first opened was committed and pushed.
 function historyFor(canvas) {
   const config = vscode.workspace.getConfiguration('designbook', vscode.Uri.file(canvas.file));
-  return { history: config.get('saveHistory', true) !== false, push: config.get('pushHistory', true) !== false };
+  // `history` is the one setting now. The two switches before it still count, so a repo that
+  // turned commits off with one of them does not start committing on an update.
+  let mode = modeOf(config.get('history', 'push')) || 'push';
+  if (config.get('pushHistory', true) === false) mode = stricter(mode, 'local');
+  if (config.get('saveHistory', true) === false) mode = stricter(mode, 'off');
+  return { mode };
 }
 
 // The boards whose server runs with history settings that are no longer the ones in
@@ -210,7 +216,7 @@ function staleSettings() {
   for (const entry of servers.values()) {
     if (!entry.env || entry.adopted || !entry.canvas) continue;
     const now = historyFor(entry.canvas);
-    if (now.history !== entry.env.history || now.push !== entry.env.push) out.push(entry.canvas);
+    if (now.mode !== entry.env.mode) out.push(entry.canvas);
   }
   return out;
 }
@@ -365,8 +371,7 @@ async function boot(canvas, appDir, entry) {
         // each commit is then pushed. Read here rather than in the board, because the
         // settings are the editor's and the board is a separate process that never sees
         // them. A change to either restarts the server, from extension.js.
-        STUDIO_HISTORY: entry.env.history ? 'on' : 'off',
-        STUDIO_PUSH: entry.env.push ? 'on' : 'off'
+        STUDIO_GIT: entry.env.mode
       })
     });
     entry.proc = proc;
@@ -588,6 +593,7 @@ function stopServer(root) {
 function stopAll() { for (const root of [...servers.keys()]) stopServer(root); }
 
 module.exports = {
+  historyFor,
   widePath, request, alive, ensureServer, releaseServer, stopServer, stopAll,
   onServerGone, forgive, staleSettings
 };

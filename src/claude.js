@@ -7,7 +7,9 @@ const path = require('node:path');
 
 const state = require('./state');
 const { BOOK_DIR } = require('./boards');
-const { ensureServer, request } = require('./server');
+const { ensureServer, request, historyFor: editorHistory } = require('./server');
+
+const { stricter, hideFromGit } = require('../app/tools/keepmode.cjs');
 
 const log = (line) => state.log && state.log.appendLine(line);
 
@@ -128,10 +130,26 @@ function ensureNoteLink() {
   }
 }
 
+// The editor's setting and this board's own choice, whichever is the stricter.
+function historyFor(canvas) {
+  let said = '';
+  try { said = JSON.parse(fs.readFileSync(canvas.file, 'utf8')).history || ''; } catch (_) {}
+  const mode = stricter(editorHistory(canvas).mode, said);
+  return { mode, private: mode === 'private' };
+}
+
 // Written once and kept up to date in place, so running it again never stacks up copies.
 function ensureClaudeContext(canvas) {
   ensureNoteLink();
-  const file = path.join(claudeHome(canvas), 'CLAUDE.md');
+  // A private board writes nothing git would show. Claude reads `CLAUDE.local.md` the same
+  // way it reads `CLAUDE.md`, and it is one of the names the private mode hides.
+  const hide = historyFor(canvas).private;
+  if (hide && fs.existsSync(canvas.file)) hideFromGit(canvas.file, canvas.root, true);
+  // A block the repo itself carries already says all of this.
+  if (hide) {
+    try { if (fs.readFileSync(path.join(claudeHome(canvas), 'CLAUDE.md'), 'utf8').includes(POINTER_START)) return; } catch (_) {}
+  }
+  const file = path.join(claudeHome(canvas), hide ? 'CLAUDE.local.md' : 'CLAUDE.md');
   let text = '';
   try { text = fs.readFileSync(file, 'utf8'); } catch (_) {}
 

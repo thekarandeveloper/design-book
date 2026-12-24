@@ -372,6 +372,33 @@ loud.stop();
 
 // A feature branch that does not carry the board: the board does not move itself onto it.
 // This is the 2026-12-15 incident, on a branch with an open pull request.
+// Private: in somebody's repo, with nothing of the board's showing in git at all.
+{
+  const { hideFromGit, stricter } = (await import('./keepmode.cjs')).default;
+  const { execFileSync } = await import('node:child_process');
+  const r = path.join(temp, 'private');
+  const g = (...a) => execFileSync('git', a, { cwd: r, encoding: 'utf8' });
+  fs.mkdirSync(path.join(r, 'app', '.designbook', 'pages'), { recursive: true });
+  g('init', '-q'); g('config', 'user.email', 'a@b.c'); g('config', 'user.name', 'a');
+  fs.writeFileSync(path.join(r, 'CLAUDE.md'), '# Theirs\n\nTheir rules.\n');
+  g('add', '-A'); g('commit', '-qm', 'one');
+  const before = fs.readFileSync(path.join(r, '.git/info/exclude'), 'utf8');
+  const b = path.join(r, 'app', 'My [new] board.designbook');
+  fs.writeFileSync(b, '{}');
+  fs.writeFileSync(path.join(r, 'app/.designbook/pages/01.astro'), 'x');
+  fs.appendFileSync(path.join(r, 'CLAUDE.md'), '\n<!-- design-book:start -->\nrules\n<!-- design-book:end -->\n');
+  const did = hideFromGit(b, path.join(r, 'app/.designbook'), true);
+  ok('private: git status is empty with a board in the repo', did.ok && g('status', '--porcelain') === '', g('status', '--porcelain'));
+  ok('private: the rules moved to CLAUDE.local.md', fs.readFileSync(path.join(r, 'CLAUDE.local.md'), 'utf8').includes('rules'));
+  hideFromGit(b, path.join(r, 'app/.designbook'), true);
+  ok('private: asked twice, written once', fs.readFileSync(path.join(r, '.git/info/exclude'), 'utf8').split('design-book:start').length === 2);
+  fs.unlinkSync(path.join(r, 'CLAUDE.local.md'));
+  hideFromGit(b, path.join(r, 'app/.designbook'), false);
+  ok('private, then not: the ignore file is as it was', fs.readFileSync(path.join(r, '.git/info/exclude'), 'utf8') === before);
+  ok('a board can be stricter than the editor, never looser',
+    stricter('off', 'push') === 'off' && stricter('push', 'private') === 'private' && stricter('', undefined) === 'push');
+}
+
 const frepo = path.join(temp, 'history-feature');
 fs.mkdirSync(frepo, { recursive: true });
 await run(['init', '-q', '-b', 'main'], frepo);

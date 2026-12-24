@@ -4,7 +4,7 @@
 // What this replaces: a sync system that kept the board's files on the repo's default
 // branch and fetched, merged and pushed them on every change. That reached across branches
 // under somebody who was drawing. This stays on the branch you are already on, commits
-// only the board's own files, and never touches the network.
+// only the board's own files, or, in the two quieter modes, commits nothing at all.
 //
 // Going back is forwards: choosing an older state writes those files over the current ones
 // and commits that, so nothing is lost and the state you left is itself in the list.
@@ -14,6 +14,13 @@ import { boardHistory, boardRevert, onHistory, putSettings } from './api.js';
 
 // Telling the editor something, the way the rest of the board does.
 const ask = message => window.parent.postMessage(message, '*');
+
+const MODES = [
+  ['push', 'Commit and push', 'Every change goes to your branch and its remote'],
+  ['local', 'Commit only', 'Every change is committed and stays on this machine'],
+  ['off', 'No history', 'Nothing is committed, files are saved to disk'],
+  ['private', 'Private', 'Nothing is committed and git does not see the board']
+];
 
 export function History({ inline }) {
   const [open, setOpen] = useState(false);
@@ -64,17 +71,21 @@ export function History({ inline }) {
 
   const commits = state.commits || [];
 
-  // No-history mode for this board: nothing is committed while it is off, and the board
-  // is still saved to disk as you draw. The editor's own setting, when it is off, is
-  // off for every board and is not something a board can turn back on.
-  const [switching, setSwitching] = useState(false);
-  const flip = async () => {
-    setSwitching(true);
+  // What this board does with git. The editor's own setting is a floor: a board can be
+  // stricter than it and never looser, so the looser ways are shown and cannot be pressed.
+  const [switching, setSwitching] = useState('');
+  const [wrong, setWrong] = useState('');
+  const choose = async mode => {
+    if (mode === state.mode || switching) return;
+    setSwitching(mode);
+    setWrong('');
     try {
-      await putSettings({ history: state.boardOff ? 'on' : 'off' });
-      read();
+      await putSettings({ history: mode });
+    } catch (err) {
+      setWrong(String(err.message || err));
     } finally {
-      setSwitching(false);
+      setSwitching('');
+      read();
     }
   };
 
@@ -82,17 +93,35 @@ export function History({ inline }) {
   // button or sitting inside the board's menu, because it is the same thing.
   const list = (
     <>
-      <p className="st-history-head">
-        {state.on
-          ? <>Saved to <b>{state.branch}</b> on this machine. Nothing is pushed.</>
-          : state.why || 'No history for this board.'}
-      </p>
-
-      {!state.settingOff ? (
-        <label className="st-history-mode">
-          <input type="checkbox" checked={!state.boardOff} disabled={switching} onChange={flip} />
-          <span>Save history for this board</span>
-        </label>
+      <div className="st-history-modes" role="radiogroup" aria-label="What this board does with git">
+        {MODES.map(([id, name, says], n) => {
+          const shut = n < MODES.findIndex(m => m[0] === state.floor);
+          return (
+            <button
+              key={id}
+              role="radio"
+              aria-checked={state.mode === id}
+              disabled={shut || !!switching}
+              title={shut ? 'The editor setting designbook.history does not allow this' : undefined}
+              onClick={() => choose(id)}
+            >
+              <b>{name}</b>
+              <span>{says}</span>
+            </button>
+          );
+        })}
+      </div>
+      {wrong ? <p className="st-history-head st-bad">{wrong}</p> : null}
+      {state.mode === 'private' && state.tracked ? (
+        <p className="st-history-head">{state.tracked} of this board's files were already committed, so git still shows changes to those.</p>
+      ) : null}
+      {state.hideWhy ? <p className="st-history-head">{state.hideWhy}</p> : null}
+      {state.on || (state.mode === 'push' || state.mode === 'local') ? (
+        <p className="st-history-head">
+          {!state.on ? state.why || 'No history for this board.'
+            : state.holdWhy ? state.holdWhy
+              : <>Saved to <b>{state.branch}</b>.{state.mode === 'push' && state.pushWhy ? ` Not pushed: ${state.pushWhy}.` : ''}</>}
+        </p>
       ) : null}
 
       {state.on && !commits.length ? (

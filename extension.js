@@ -114,7 +114,7 @@ function activate(context) {
     // either restarts the servers it applies to. "Takes effect on restart" was a trap: a
     // repo that turned history off kept committing until somebody remembered to restart.
     vscode.workspace.onDidChangeConfiguration(e => {
-      if (!e.affectsConfiguration('designbook.saveHistory') && !e.affectsConfiguration('designbook.pushHistory')) return;
+      if (!['history', 'saveHistory', 'pushHistory'].some(k => e.affectsConfiguration(`designbook.${k}`))) return;
       for (const canvas of staleSettings()) {
         log.appendLine(`[design book] history settings changed for ${canvas.name}: restarting its server`);
         vscode.window.setStatusBarMessage(`Design: history settings changed, restarting the board server for ${canvas.name}.`, 5000);

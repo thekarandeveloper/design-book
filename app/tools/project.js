@@ -14,6 +14,15 @@ export const SKIP = new Set([
   'coverage', '__pycache__', '.venv', 'venv', 'target', '.turbo', '.cache'
 ]);
 
+// A file a build wrote. The skip list above knows the usual folder names, and a project that
+// builds twice has a second one nobody listed: Money keeps its page in `dist-web`, whose one
+// bundled stylesheet declares more properties than the source it was made from, so the board
+// took the bundle for the design system and edits on the Design system page went into it.
+const BUILT_DIR = /^(dist|build|out|output|storybook-static)([-_.].*)?$|^\.?(vercel|netlify|wrangler)$/i;
+const BUILT_FILE = /\.min\.(css|js)$|[-.](?=[\w-]*\d)(?=[\w-]*[A-Z])[\w-]{8,}\.(css|js)$/;
+export const isBuiltDir = name => BUILT_DIR.test(name);
+export const isBuilt = rel => BUILT_FILE.test(rel) || rel.split('/').slice(0, -1).some(isBuiltDir);
+
 // One walk of the project, for everything here that needs to see its files.
 //
 // The skip list is the point: a second walk with a list of its own is a list that will
@@ -27,7 +36,7 @@ export function walkProject(root, visit, { depth = 8 } = {}) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (SKIP.has(entry.name) || entry.name.startsWith('.')) continue;
+        if (SKIP.has(entry.name) || isBuiltDir(entry.name) || entry.name.startsWith('.')) continue;
         step(full, level + 1);
         continue;
       }
@@ -63,8 +72,9 @@ export function readProject(root) {
       return;
     }
 
-    if (/\.(css|scss|sass|less)$/.test(name)) {
-      const properties = readCustomProperties(full);
+    if (/\.(css|scss|sass|less)$/.test(name) && !isBuilt(rel)) {
+      // Tailwind's own working variables are not anybody's design.
+      const properties = readCustomProperties(full).filter(p => !p.name.startsWith('--tw-'));
       if (properties.length >= 3) styles.push({ file: rel, count: properties.length });
     }
   });

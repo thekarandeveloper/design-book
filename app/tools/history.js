@@ -49,7 +49,8 @@
 //     is the whole point of committing on every change.
 //   - A repo that is not a repo, a board outside any repo, or git missing: everything
 //     here answers "no history" and does nothing.
-//   - Switched off (`designbook.saveHistory`, which reaches here as STUDIO_HISTORY=off):
+//   - Switched off (the board's own History menu, or `designbook.history` in the editor,
+//     both of which are read in keepmode.cjs; `designbook.saveHistory`, which reaches here as STUDIO_HISTORY=off):
 //     the same, and nothing is committed at all. Reading an existing history and going
 //     back in it still work, because those are asked for rather than automatic. Drawing
 //     is saved to disk either way; it is only the commits that stop.
@@ -478,11 +479,12 @@ export function createHistory({ boardFile, studioRoot, log = () => {}, debounce 
     // board file's `"history": "off"`). Off stops the commits at once. On is not a change
     // to the board, so it commits nothing: the next real change does, the same as after
     // opening the board.
-    async setSaving(next) {
+    async setSaving(next, why, push = pushing) {
       saving = !!next;
+      pushing = !!push;
       clearTimeout(timer);
       if (!found) return;
-      if (!saving) return set({ on: false, why: 'history is off for this board' });
+      if (!saving) return set({ on: false, why: why || 'history is off for this board', pushWhy: '', holdWhy: '' });
       if (!(await find())) return;
       await mark();
       await allowed();

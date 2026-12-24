@@ -8,6 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { isBuilt, isBuiltDir } from './project.js';
 
 const SKIP = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit',
@@ -57,7 +58,7 @@ export function readPalette(root) {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (SKIP.has(entry.name) || entry.name.startsWith('.')) continue;
+        if (SKIP.has(entry.name) || isBuiltDir(entry.name) || entry.name.startsWith('.')) continue;
         walk(full, depth + 1);
         continue;
       }
@@ -67,7 +68,7 @@ export function readPalette(root) {
         if (svgFiles.length < 400) svgFiles.push(rel);
         continue;
       }
-      if (!READABLE.test(entry.name)) continue;
+      if (!READABLE.test(entry.name) || isBuilt(rel)) continue;
 
       let text;
       try {

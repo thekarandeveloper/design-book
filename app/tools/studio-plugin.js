@@ -16,7 +16,7 @@ import {
   previewState, enablePreview, disablePreview, ROUTE as PREVIEW_ROUTE,
   writeExperimentRoute, removeExperimentRoute, experimentState, EXPERIMENT_ROUTE
 } from './preview-route.js';
-import { writeRules, rulesBody } from './rules.js';
+import { writeRules, rulesBody, boardKind } from './rules.js';
 import { shoot, findBrowser, shootSection } from './export.js';
 import { check, CHECK_LIMIT } from './check.js';
 import { readPalette } from './palette.js';
@@ -31,6 +31,8 @@ import {
 import { snapshot as gitSnapshot, since as gitSince, restore as gitRestore } from './remember.js';
 import { readNativeTokens, tokenCss, readFontFiles, fontCss } from './native.js';
 import { createHistory } from './history.js';
+import keepMode from './keepmode.cjs';
+import { readWebTokens, webTokenCss, webFontCss } from './webtokens.js';
 import { AstroSource, ASTRO_ROUTE, astroMeta as astroPageMeta } from './astro.js';
 import { isScreenSize } from '../src/studio/frames.js';
 
@@ -345,6 +347,43 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
       nativeCache = { at: now, root, value };
     }
     return nativeCache.value;
+  }
+  // What this board does with git (keepmode.cjs): the editor's setting and the board's own
+  // choice, whichever is the stricter. Two older settings reach here as `off`.
+  const editorMode = () => (process.env.STUDIO_HISTORY === 'off'
+    ? keepMode.stricter('off', process.env.STUDIO_GIT)
+    : keepMode.stricter(process.env.STUDIO_GIT, process.env.STUDIO_PUSH === 'off' ? 'local' : 'push'));
+  const gitMode = () => keepMode.stricter(editorMode(), readBoard().history);
+  let hidden = null;
+
+  // A web project's own system, in the kit's names (webtokens.js). `system` in the board
+  // file is what somebody chose by hand for a role the reading got wrong.
+  let webCache = { at: 0, key: '', value: null };
+  function webFor(root) {
+    const set = readBoard().system || {};
+    const key = root + JSON.stringify(set);
+    if (webCache.key !== key || Date.now() - webCache.at > 20000) {
+      let value = null;
+      try { value = readWebTokens(root, { set }); } catch (_) {}
+      webCache = { at: Date.now(), key, value };
+    }
+    return webCache.value;
+  }
+  // Which of the two systems this board draws with. A folder can hold a phone app and a
+  // website; the board says which it is about (rules.js boardKind), and a project with no
+  // Swift or Kotlin to read is a web one.
+  function systemFor(root) {
+    const native = nativeFor(root);
+    const isNative = native && (native.roles || []).length + (native.brand || []).length > 0;
+    const web = webFor(root);
+    if (web && (!isNative || boardKind({ board: boardPath(), pages: listPages() }) === 'web')) return { kind: 'web', web };
+    return native ? { kind: 'native', native } : { kind: '', web: null };
+  }
+  function systemCss() {
+    const root = projectRoot();
+    const sys = systemFor(root);
+    if (sys.kind === 'web') return [webFontCss(root, sys.web.type.families), webTokenCss(sys.web)].filter(Boolean).join('\n');
+    return [tokenCss(sys.native), fontCss(readFontFiles(root))].filter(Boolean).join('\n');
   }
   function project() {
     const root = projectRoot();
@@ -1234,6 +1273,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             if (walk) {
               projectCache.value = null;
               paletteCache.value = null;
+              webCache.key = '';
               readyCache.clear();
               const cfg = liveConfig();
               if (cfg && live && live.url) {
@@ -1475,20 +1515,20 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // Every change to the board, committed to the branch you are on and pushed to that
       // branch's remote. It fetches nothing, never forces, and only ever names the board's
       // own files.
+      const offWhy = () => (gitMode() === 'private'
+        ? 'Private: nothing is committed, and git does not see the board.'
+        : 'Nothing is committed. The board is saved to disk only.');
+      // Private is a promise about this clone, so it is made again each time the board
+      // opens: a fresh clone has an ignore file with nothing in it.
+      if (gitMode() === 'private' && !setupNeeded()) hidden = keepMode.hideFromGit(boardPath(), studioRoot, true);
       history = createHistory({
         boardFile: boardPath(),
         studioRoot,
         log: line => server.config.logger.info(line),
         debounce: Number(process.env.STUDIO_HISTORY_DEBOUNCE) || 4000,
-        // The editor's `designbook.saveHistory`, handed over when this server was started.
-        // Unset means on, so a board run straight from the command line behaves as before.
-        // And the board's own `"history": "off"`, a mode chosen on the board itself.
-        saving: process.env.STUDIO_HISTORY !== 'off' && readBoard().history !== 'off',
-        offWhy: () => (process.env.STUDIO_HISTORY === 'off'
-          ? 'history is off in settings (designbook.saveHistory)'
-          : 'history is off for this board'),
-        // The editor's `designbook.pushHistory`. Unset means on.
-        pushing: process.env.STUDIO_PUSH !== 'off'
+        saving: ['push', 'local'].includes(gitMode()),
+        offWhy: offWhy,
+        pushing: gitMode() === 'push'
       });
       history.onChange(s => { try { server.ws.send({ type: 'custom', event: 'studio:history', data: s }); } catch (_) {} });
       server.httpServer && server.httpServer.on('close', () => history.stop());
@@ -1502,9 +1542,11 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // project rather than guessed.
       function freshenTokens() {
         try {
-          const root = projectRoot();
-          astro.setTokens([tokenCss(nativeFor(root)), fontCss(readFontFiles(root))].filter(Boolean).join('\n'));
-        } catch (_) {}
+          const css = systemCss();
+          const changed = css !== astro.tokens;
+          astro.setTokens(css);
+          return changed;
+        } catch (_) { return false; }
       }
       freshenTokens();
       astro.start();
@@ -1840,10 +1882,10 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           if (route === '/history' && req.method === 'GET') {
             return send({
               ...history.state, ...(await history.list()),
-              // Whether this board has history switched off, and whether the editor's
-              // setting has it off for every board (which the board cannot turn back on).
-              boardOff: readBoard().history === 'off',
-              settingOff: process.env.STUDIO_HISTORY === 'off'
+              // The way this board keeps history, the least strict way the editor allows
+              // it, and how many of its files git already carried when it was hidden.
+              mode: gitMode(), floor: editorMode(), tracked: (hidden && hidden.tracked) || 0,
+              hideWhy: hidden && !hidden.ok ? hidden.why : ''
             });
           }
           if (route === '/history/revert' && req.method === 'POST') {
@@ -2523,15 +2565,21 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const doc = readBoard();
             if ('arrange' in asked) doc.arrange = asked.arrange === 'down' ? 'down' : 'across';
             if ('history' in asked) {
-              if (asked.history === 'off') doc.history = 'off'; else delete doc.history;
+              const mode = keepMode.modeOf(asked.history);
+              // `on` is what the switch before this one sent, and it means the default.
+              if (!mode && asked.history !== 'on') return send({ error: `history is one of: ${keepMode.MODES.join(', ')}` }, 400);
+              if (mode) doc.history = mode; else delete doc.history;
             }
             if ('scanHtml' in asked) doc.scanHtml = !!asked.scanHtml;
             writeBoard(doc);
             ownSave = textOf(boardPath());
-            if ('history' in asked && process.env.STUDIO_HISTORY !== 'off') {
-              await history.setSaving(asked.history !== 'off');
+            if ('history' in asked) {
+              const mode = gitMode();
+              const put = keepMode.hideFromGit(boardPath(), studioRoot, mode === 'private');
+              hidden = mode === 'private' ? put : null;
+              await history.setSaving(mode === 'push' || mode === 'local', offWhy(), mode === 'push');
             }
-            return send({ ok: true, arrange: doc.arrange, history: doc.history || 'on', scanHtml: doc.scanHtml });
+            return send({ ok: true, arrange: doc.arrange, history: gitMode(), scanHtml: doc.scanHtml });
           }
 
           if (route === '/sections') {

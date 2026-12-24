@@ -2860,16 +2860,35 @@ html, body, #root { height: 100%; margin: 0; }
 .st-askscan-do { display: flex; gap: 6px; white-space: nowrap; }
 
 /* No-history mode, at the top of the history list. */
-.st-history-mode {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-  font-size: 12px;
+.st-history-modes { display: grid; gap: 2px; margin: 0 0 8px; }
+.st-history-modes button {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  column-gap: 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--st-ink);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.st-history-mode input { accent-color: var(--st-accent); margin: 0; }
+.st-history-modes button::before {
+  content: '';
+  grid-row: 1 / span 2;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--st-edge);
+  border-radius: 50%;
+}
+.st-history-modes button:hover:not(:disabled) { background: var(--st-hover); }
+.st-history-modes button[aria-checked="true"]::before { border: 4px solid var(--st-accent); }
+.st-history-modes button:disabled { opacity: 0.45; cursor: default; }
+.st-history-modes b { font-size: 12px; font-weight: 600; }
+.st-history-modes span { font-size: 11px; line-height: 1.4; color: var(--st-muted); }
 
 /* ── while the board moves ────────────────────────────────────────────────
  * Set on the board for the length of a pan or a zoom and taken off as it comes to rest
