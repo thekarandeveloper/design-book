@@ -77,6 +77,16 @@ other page's sheet before this was understood.
 
 Suggested fix: a line in the kit's docs, or scope a page's globals to that page's frame.
 
+**Fixed on 2026-12-24.** It was worse than the one stylesheet: every page is reached through
+one route that can import any of them, and Astro collects a render's styles from that route's
+whole module graph, so once two pages had been drawn each one was sent both pages' CSS. Four
+Sakhi phase screens all took the last one's `:global(:root)` colours. `ownStyles()` in
+`astro.js` now cuts what a page is sent down to the modules it really imports, followed
+through the compiled graph; the kit is always kept. Held by `app/tools/styletest.mjs`.
+
+An `is:global` block in a **part** still reaches every page that uses that part, which is
+what a part is for.
+
 ## 6. An export freezes every animation at its first frame
 
 `POST /__api/export` screenshots the page with its CSS animations held at 0%, so motion
@@ -225,12 +235,44 @@ board ever commits a file that is not its own.
 Found while making the history optional, not while using the board: on Karan's own paths
 nothing above the repo is a link, so it never showed there.
 
+## 10. A page's styles were one edit behind its markup, in every render and export
+
+**The one that kept coming back** (Dev Kit 2026-12-12, Sakhi Mobile and Money 2026-12-23 and
+24). Change a page's markup and its `<style>` in one edit, or a part's, and the board, a check
+and an export all drew the new markup with the previous styles. The served HTML had the new
+rules, which is what made it look impossible; moving the values into `style=""` was the only
+thing that worked.
+
+Why: Astro sends a page's CSS twice, inline from the render and again as a module script that
+replaces the inline copy when it runs. The module is built from Astro's memory of the file's
+last compile, which it forgets only when a change touched nothing but a `<style>`. The open
+board's live-reload client asked for the module the moment the file changed, before anything
+had compiled the page again, so it was built from the compile before, Vite kept it, and every
+later render loaded it. Item 1's test edited only a `<style>`, which is the one case Astro
+handles, so it passed.
+
+**Fixed on 2026-12-24.** `freshStyles()` in `astro.js`: before a style module is served, the
+page or part it belongs to is compiled again if its file's time moved, and the module is
+rebuilt from that. Held by `app/tools/styletest.mjs`, which changes markup and style together
+with a live board open and reads the result in a cold browser, the way export and check do.
+
+## 11. A page that did not compile said only "Error"
+
+A page importing `@fontsource-variable/plus-jakarta-sans` in the Money repo showed "This page
+did not compile / Error". Two faults. Astro answers a broken page with a title of `undefined`
+and keeps the reason for its log, so the card had nothing to say; it now asks the compiler
+for the page directly and shows its words (`Cannot find module ...`, the line of a syntax
+error). And the board compiled with only its own packages, so a page could not import one the
+project has installed; anything the board cannot resolve is now looked for from the repo.
+**Fixed on 2026-12-24**, held by `app/tools/styletest.mjs`.
+
 ---
 
 Items 1 to 6 written 2026-11-15 from the Sakhi iOS board, while drawing three options for
 the calendar sheet's month header. Items 7 and 8 written 2026-11-19 from the AppKit board
 in `07-Dev-Kit`, while redrawing all 57 of its screens. Item 9 written 2026-11-21, found
-while making the history optional.
+while making the history optional. Items 10 and 11 written 2026-12-24 from the captured
+faults below.
 
 ## Captured
 
@@ -275,3 +317,26 @@ it, then delete it from here.
 ### opening a board whose server was already running on another port left the board stuck on loading: the extension wrote a new .port with nothing listening on it, and reopening the file did not start a server
 2026-12-14 · v0.75.0 · ~/Documents/Life
 
+### no way to create a board without the VSCode UI: designbook.setUp opens a webview, so with no server running I had to hand-write <name>.designbook and copy templates/designbook myself; no CLI or API to do it, and no .port means no check and no export until someone clicks the Design icon
+2026-12-15 · v0.75.0 · ~/Documents/swipe-ios
+
+### board committed AND pushed itself onto a feature branch with an open PR: 'Design Book: opened' added .designbook/ + the board file to karan/enhancement/attachment-storage-limit and pushed the whole branch to origin, PR #2738. designbook.saveHistory:false was already written to .vscode/settings.json BEFORE the board was ever opened, and it was ignored - the setting only takes effect on a server restart, so a first open always commits. Also: git stash of the board files did not hold, the running server rewrote the folder seconds later
+2026-12-15 · v0.75.0 · ~/Documents/swipe-ios
+
+### frame/delete answers 'no such frame' for {"page":"pages/<file>.astro"}, the form the skill documents; only exp:<name> works
+2026-12-22 · v0.75.0 · ~/Documents/Life
+
+### Sakhi Mobile board: after editing a page's scoped <style> and a part's styles, POST /export and /check kept rendering the old CSS while the new markup showed (week list still collapsed, new panel styles missing); touching the files and waiting 6s did not fix it
+2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
+
+### Sakhi Mobile board: a CSS variable set in :global(:root) inside one page's style leaks into every other page on the board, so four phase pages all took the last page's colours; scoping the variables to a wrapper div was the workaround
+2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
+
+### POST /export rendered a page with an old copy of its scoped CSS even though the served HTML at /@studio/astro/... already carried the new rules; only moving the values into inline style attributes made the export match
+2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
+
+### A page importing '@fontsource-variable/plus-jakarta-sans' shows 'This page did not compile / Error' with no message, yet POST /check reported no issues and /export rendered the error page; removing the import fixed it
+2026-12-24 · v0.75.0 · ~/Documents/Money
+
+### After editing a part (parts/HomeScreen.astro), POST /check and /export keep rendering the old version while /@studio/astro/<page> already serves the new CSS; touching the page file did not refresh them
+2026-12-24 · v0.75.0 · ~/Documents/Money

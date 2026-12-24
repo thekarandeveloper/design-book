@@ -20,6 +20,7 @@
 // board's own document: same origin, read in place.
 
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { cacheRoot } from './posters.js';
@@ -133,6 +134,91 @@ function repoFiles(repoRoot) {
   };
 }
 
+// The project's own packages, for a page that imports one.
+//
+// The board compiles its pages with its own node_modules, so a page importing something the
+// project has installed (its font package, its icon set) did not compile: a board page using
+// '@fontsource-variable/plus-jakarta-sans' in the Money repo showed "This page did not
+// compile" while the same import worked in the app. Anything the board cannot resolve itself
+// is looked for from the repo, the way the app itself would find it.
+function projectModules(repoRoot) {
+  const need = createRequire(path.join(repoRoot, 'package.json'));
+  const bare = id => /^(@[\w.-]+\/)?[\w.-]+(\/.*)?$/.test(id) && !id.startsWith('.');
+  return {
+    name: 'designbook-project-modules',
+    async resolveId(id, importer, opts) {
+      if (!bare(id) || id.startsWith('astro')) return null;
+      const own = await this.resolve(id, importer, { ...opts, skipSelf: true });
+      if (own) return own;
+      try { return need.resolve(id); } catch (_) {}
+      try { return need.resolve(id + '/index.css'); } catch (_) {}
+      return null;
+    }
+  };
+}
+
+// A page's styles are never a version behind its markup.
+//
+// Astro hands a page its scoped CSS twice: inline, from the render, and again as a module
+// script that replaces the inline copy when it runs. The module is built from what Astro
+// remembers of the file's last compile, and Astro forgets that only when a change touched
+// nothing but a <style>. Change the markup and the style together, which is what nearly
+// every edit is, and the open board's live-reload client asks for the CSS module the moment
+// the file changes, before anything has rendered the page again: it is built from the
+// compile before, Vite keeps it, and every page drawn after that (the board, a check, an
+// export) has the new markup and the old styles. The served HTML has the new rules, the
+// picture has the old ones, and saving again only moves it one edit behind.
+// (KNOWN-ISSUES 10.)
+//
+// So a style module is never answered from memory. Before one is served, the page or part
+// it belongs to is compiled again if its file changed, which refreshes what Astro remembers,
+// and the module is thrown away so it is built from that. A stylesheet is a few kilobytes,
+// so building it on every request costs nothing anybody can see.
+function freshStyles(holder) {
+  let server = null;
+  const compiledAt = new Map();   // file -> its time when its compile was last made current
+  const STYLE = /[?&]astro\b.*[?&]type=style|[?&]type=style.*[?&]astro\b/;
+  return {
+    name: 'designbook-fresh-styles',
+    configureServer(s) {
+      server = s;
+      holder.vite = s;
+      s.middlewares.use(async (req, res, next) => {
+        const url = req.url || '';
+        if (!STYLE.test(url)) return next();
+        try {
+          const rel = decodeURIComponent(url.replace(/\?.*$/, ''));
+          const file = rel.startsWith('/@fs/') ? rel.slice(4) : path.join(server.config.root, rel);
+          const envs = server.environments || {};
+          const ssr = envs.ssr;
+          // The page's own compile first, so what Astro remembers of it is the file as it is.
+          // Not only when the watcher has said so: the live-reload client can ask before the
+          // watcher has reported the change, and then the compile it found still counted as
+          // current. The file's own time says whether the compile is of the file as it is.
+          let at = 0;
+          try { at = fs.statSync(file).mtimeMs; } catch (_) {}
+          const moved = at && compiledAt.get(file) !== at;
+          if (ssr) {
+            for (const mod of ssr.moduleGraph.getModulesByFile(file) || []) {
+              if (!mod.url || /[?&]astro\b/.test(mod.url)) continue;
+              if (moved) ssr.moduleGraph.invalidateModule(mod);
+              if (moved || !mod.transformResult) await ssr.transformRequest(mod.url).catch(() => {});
+            }
+          }
+          if (at) compiledAt.set(file, at);
+          const client = envs.client ? envs.client.moduleGraph : server.moduleGraph;
+          for (const mod of client.getModulesByFile(file) || []) {
+            if (mod.id && STYLE.test(mod.id)) client.invalidateModule(mod);
+          }
+          // Built again, so the browser is not told its copy is still good.
+          delete req.headers['if-none-match'];
+        } catch (_) {}
+        next();
+      });
+    }
+  };
+}
+
 export class AstroSource {
   // `studioRoot` is the board's folder (`.designbook`), `appDir` the board app's own folder,
   // which is where Astro and the kit are.
@@ -234,7 +320,7 @@ export class AstroSource {
                 '@board': path.join(this.root, 'src', 'board')
               }
             },
-            plugins: [repoFiles(path.dirname(this.studioRoot))]
+            plugins: [repoFiles(path.dirname(this.studioRoot)), freshStyles(this), projectModules(path.dirname(this.studioRoot))]
           }
         });
         this.port = port;
@@ -285,9 +371,12 @@ export class AstroSource {
       return { status: 404, html: this.card('No page at this address', `Nothing on this board is served at ${rel}.`) };
     }
     if (res.status >= 500) {
-      const why = (/<title>([^<]{0,200})<\/title>/.exec(html) || [])[1] || 'the page did not compile';
+      const titled = (/<title>([^<]{0,200})<\/title>/.exec(html) || [])[1] || '';
+      const why = (await this.whyBroken(rel)) || (titled && titled !== 'undefined' && titled !== 'Error' ? titled : '')
+        || 'the page did not compile, and the compiler gave no reason';
       return { status: res.status, html: this.card('This page did not compile', why) };
     }
+    html = this.ownStyles(rel, html);
     html = html
       // The dev toolbar's own client, dropped.
       //
@@ -319,6 +408,67 @@ export class AstroSource {
     const inject = head.join('');
     html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, inject + '</head>') : inject + html;
     return { status: res.status, html };
+  }
+
+  // Why a page did not compile, in the compiler's own words.
+  //
+  // Astro answers a broken page with a document whose title is "undefined" and keeps the
+  // reason for its log, so the frame said "This page did not compile / Error" and nothing an
+  // agent could act on: a page importing a font package the board does not have looked
+  // exactly like a typo. The page is asked of the compiler directly, which throws the real
+  // reason (an unresolved import, the line of a syntax error).
+  async whyBroken(rel) {
+    const ssr = this.vite && this.vite.environments && this.vite.environments.ssr;
+    if (!ssr) return '';
+    const file = path.join(this.root, 'src', 'board', 'pages', ...String(rel).replace(/^\/+/, '').split('/')) + '.astro';
+    const clean = m => String(m || '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+/g, ' ').trim()
+      .split(path.join(this.root, 'src', 'board') + path.sep).join('.designbook/')
+      .split(path.join(this.root, 'src', 'kit') + path.sep).join('kit/');
+    try {
+      await ssr.transformRequest(file);
+      // The page itself compiles, so the fault is in something it runs or imports at render.
+      if (ssr.runner) await ssr.runner.import(file);
+    } catch (err) {
+      const where = err.loc && err.loc.line ? ` (line ${err.loc.line})` : '';
+      return (clean(err.message).split(' Stack trace')[0] + where).slice(0, 300);
+    }
+    return '';
+  }
+
+  // A page gets its own styles and nobody else's.
+  //
+  // Every page is reached through one route that can import any of them, and Astro collects
+  // the styles for a render from that route's whole module graph. So once two pages had been
+  // drawn, each one carried both pages' CSS: the scoped rules did no harm, but a
+  // `:global(:root)` or an `is:global` block in one page set the variables of every other
+  // frame on the board, and four phase screens all took the last one's colours (KNOWN-ISSUES
+  // 5). What a page is sent is cut down to the modules it really imports, followed through
+  // the compiled graph. The kit and anything outside the board folder are always kept.
+  ownStyles(rel, html) {
+    const vite = this.vite;
+    const ssr = vite && vite.environments && vite.environments.ssr;
+    if (!ssr) return html;
+    const board = path.join(this.root, 'src', 'board') + path.sep;
+    const file = path.join(this.root, 'src', 'board', 'pages', ...String(rel).replace(/^\/+/, '').split('/')) + '.astro';
+    const start = [...(ssr.moduleGraph.getModulesByFile(file) || [])];
+    if (!start.length) return html;
+    const mine = new Set([file]);
+    const walk = [...start];
+    while (walk.length) {
+      const mod = walk.pop();
+      for (const dep of mod.importedModules || []) {
+        if (!dep.file || mine.has(dep.file)) continue;
+        mine.add(dep.file);
+        walk.push(dep);
+      }
+    }
+    const keep = target => !target.startsWith(board) || mine.has(target);
+    const fileOf = id => id.replace(/&#38;|&amp;/g, '&').replace(/\?.*$/, '');
+    return html
+      .replace(/<style\b[^>]*data-vite-dev-id="([^"]+)"[^>]*>[\s\S]*?<\/style>/g,
+        (all, id) => (keep(fileOf(id)) ? all : ''))
+      .replace(/<script\b[^>]*type="module"[^>]*src="(\/src\/[^"]+)"[^>]*><\/script>/g,
+        (all, src) => (keep(path.join(this.root, fileOf(src))) ? all : ''));
   }
 
   // What a frame shows when the page could not be compiled: one line about what is wrong,
