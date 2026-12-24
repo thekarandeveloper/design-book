@@ -94,6 +94,12 @@ explicitly. Nothing is fetched or merged, and a push is never forced: one the re
 is skipped and tried again with the next commit. Whatever you have staged elsewhere stays
 staged. **Push History** (`designbook.pushHistory`) off keeps the commits local.
 
+Three things it will not do. It never pushes a commit it did not make: while your own commits
+are unpushed on the branch, the board commits and waits. It never brings itself onto a branch
+that is not the default one and does not carry the board yet. And opening a board commits
+nothing; only a change does. Both settings can be set per folder, and changing one restarts
+the board.
+
 **History**, in the board menu, is that list. Going back writes the old files over the
 current ones and commits on top, so nothing is reset and everything since is still there.
 
@@ -172,8 +178,17 @@ curl -s -X POST $B/check         -d '{"page":"exp:03-story"}'
 curl -s -X POST $B/export        -d '{"page":"exp:03-story","format":"png","scale":2}'
 ```
 
-Nothing is destroyed by any of these: a deleted frame or reference goes to
+A frame can be named by its id, its `file`, its file name or its title, in every one of these.
+Nothing is destroyed by any of them: a deleted frame or reference goes to
 `.designbook/.trash/`.
+
+Without the editor, the same board from a terminal:
+
+```sh
+node app/tools/cli.mjs setup <repo folder>      # make a board, as the Design Book icon does
+node app/tools/cli.mjs serve <board file>       # start its server, print the port
+node app/tools/cli.mjs status <board folder>    # is it answering
+```
 
 The skill ships with the extension and is installed into `~/.claude/skills/design-book/`.
 

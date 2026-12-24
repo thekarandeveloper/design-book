@@ -221,6 +221,10 @@ is. `/__api/studio` hands out `pages/01-screen.astro`, `POST /__api/frame/delete
 `exp:01-screen`, and passing the first returns `{"error":"no such frame"}`, which reads as
 "this frame does not exist" rather than "that is not how you name it".
 
+**Fixed on 2026-12-24.** One resolver (`findFrame` in `studio-plugin.js`) takes a frame's id,
+its `file`, its file name with or without extension, its path, or its title, in every
+endpoint that names a frame, and a miss lists the forms it accepts.
+
 ## 9. The board's history committed nothing where any folder above it was a symlink
 
 **Fixed on 2026-11-21, and it is why `designbook.saveHistory` exists.**
@@ -292,62 +296,17 @@ recorded the moment it bites instead of being remembered later. Raw on purpose. 
 means promoting it: give it a number above, say what it looked like and what did not fix
 it, then delete it from here.
 
-### The board's history commits compiled Python bytecode: gen/ is one of its owned folders and __pycache__ sits inside it, so every .pyc lands in the repo unless that repo happens to gitignore it
-2026-11-21 · v0.74.0 · ~/Documents/Rachna-Labs/00-Shared · .designbook/gen/__pycache__
-
-### POST /check reported 1.8:1 and 1.4:1 on text whose measured contrast in the frame's own export is 10.35:1; the ground was a CSS gradient coming from a custom property set on the same element, which the contrast check seems unable to resolve, so it fails every light band built that way
-2026-12-07 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/03-Website
-
-### The check calls white text unreadable when what is behind it is a photograph or a wash in a sibling layer, not a background on an ancestor: Diet's kitchen tiles and poster cards report 1.1:1 and 1.2:1 while reading fine in the export. Moving the gradient back onto the element's own background would hide the photo, so there is no fix on the page side.
-2026-12-09 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/01-iOS
-
-### An emoji centred with display:grid and place-items:center paints at the top left corner of its box in the board's render and export, outside a round disc; the same box with display:flex and align-items/justify-content centre is correct. Seen on the Diet remedy tips at 46, and the CSS was confirmed correct in the served HTML before the swap.
-2026-12-09 · v0.74.0 · ~/Documents/Sakhi/02-Platforms/01-iOS/.designbook/parts
-
-### Sakhi web board: the generated index lists every live route's file as 'unknown' because routeSource probes app/<slug>/page.tsx but not src/app/<slug>/page.tsx, so a Next project with a src/ folder gets no editable file for any frame. Re-running setup did not fix it.
-2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
-
-### Sakhi web board: its generated CLAUDE-<board>.md carries the mobile board's 'This is a native app, build from Swift/Kotlin' section and the mobile design-system dump, because both boards share one .designbook folder. Deleting the web board's index and re-running setup rewrites the same native block.
-2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
-
-### Sakhi web board: setup recreates a starter iOS page (pages/<board>/01-screen.astro, 393x852 with IOSNavBar) on a 1440-wide web board after it has been deleted through frame/delete, so the board keeps growing a phone frame nobody asked for.
-2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
-
-### Sakhi web board: route spelling is decided by whichever variant answers first, so on a cold Next dev server every route resolved as /about/ with a trailing slash and the frame ids stopped matching the ones written in the .designbook file; warm, the same scan resolves /about.
-2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design
-
-### Sakhi-Web board tab went blank navy with no board in it; the server on 5273 was serving the board fine, so the iframe never came up or lost its server. A 12s watchdog with Reload now covers it, root cause not found
-2026-12-10 · v0.74.0 · ~/Documents/Rachna-Labs/09-Designbook
-
-### export and check served an exp: astro page's old <style> colours after the page file changed, while an imported part's change did show
-2026-12-12 · v0.75.0 · ~/Documents/Rachna-Labs/12-Dev-Kit/.designbook
-
-### frame/delete ignored a page path ("pages/01-life.astro") and answered nothing; only the frame id ("exp:01-life") deleted it
-2026-12-14 · v0.75.0 · ~/Documents/Life
-
-### opening a board whose server was already running on another port left the board stuck on loading: the extension wrote a new .port with nothing listening on it, and reopening the file did not start a server
-2026-12-14 · v0.75.0 · ~/Documents/Life
-
-### no way to create a board without the VSCode UI: designbook.setUp opens a webview, so with no server running I had to hand-write <name>.designbook and copy templates/designbook myself; no CLI or API to do it, and no .port means no check and no export until someone clicks the Design icon
-2026-12-15 · v0.75.0 · ~/Documents/swipe-ios
-
-### board committed AND pushed itself onto a feature branch with an open PR: 'Design Book: opened' added .designbook/ + the board file to karan/enhancement/attachment-storage-limit and pushed the whole branch to origin, PR #2738. designbook.saveHistory:false was already written to .vscode/settings.json BEFORE the board was ever opened, and it was ignored - the setting only takes effect on a server restart, so a first open always commits. Also: git stash of the board files did not hold, the running server rewrote the folder seconds later
-2026-12-15 · v0.75.0 · ~/Documents/swipe-ios
-
-### frame/delete answers 'no such frame' for {"page":"pages/<file>.astro"}, the form the skill documents; only exp:<name> works
-2026-12-22 · v0.75.0 · ~/Documents/Life
-
-### Sakhi Mobile board: after editing a page's scoped <style> and a part's styles, POST /export and /check kept rendering the old CSS while the new markup showed (week list still collapsed, new panel styles missing); touching the files and waiting 6s did not fix it
-2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
-
-### Sakhi Mobile board: a CSS variable set in :global(:root) inside one page's style leaks into every other page on the board, so four phase pages all took the last page's colours; scoping the variables to a wrapper div was the workaround
-2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
-
-### POST /export rendered a page with an old copy of its scoped CSS even though the served HTML at /@studio/astro/... already carried the new rules; only moving the values into inline style attributes made the export match
-2026-12-23 · v0.75.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
-
-### A page importing '@fontsource-variable/plus-jakarta-sans' shows 'This page did not compile / Error' with no message, yet POST /check reported no issues and /export rendered the error page; removing the import fixed it
-2026-12-24 · v0.75.0 · ~/Documents/Money
-
-### After editing a part (parts/HomeScreen.astro), POST /check and /export keep rendering the old version while /@studio/astro/<page> already serves the new CSS; touching the page file did not refresh them
-2026-12-24 · v0.75.0 · ~/Documents/Money
+Cleared on 2026-12-24, all sixteen at once: each is fixed and held by a test, or folded into
+a numbered item above. Stale styles in check, export and the board (four reports) are item
+10; one page's `:root` reaching the others is item 5; the font import showing "Error" is item
+11; `frame/delete` refusing a file path (two reports) is item 8; the emoji placed at the top
+left did not reproduce once item 10 was fixed, and the page it was seen on had changed markup
+and style together. The rest, fixed in the same pass: history committing `__pycache__`, and
+committing and pushing itself onto a feature branch with an open PR (`history.js`: it never
+pushes a commit it did not make, never adopts a branch that does not carry the board, and
+opening commits nothing); the contrast check failing gradients and photographs
+(`audit-fn.js`); Next projects with `src/app`, route spelling on a cold server, a web board
+given a phone board's rules and a starter phone page coming back (`live.js`, `rules.js`,
+`setup.js`); a board stuck on loading with a `.port` nobody answered, and a tab gone blank
+navy (`src/server.js`, `src/board-editor.js`); and no way to make a board without the editor
+(`app/tools/cli.mjs`).
