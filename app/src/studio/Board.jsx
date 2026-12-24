@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { FRAME_GROUPS } from './frames.js';
 import { holdWheel, onEachFrame, wheelStep } from './navigate.js';
-import { SleeperContext, createSleeper } from './awake.js';
+import { SleeperContext, createSleeper, setBoardMoving } from './awake.js';
 import { usePick, PickLayer, PickBody, PickDialogs, warmAhead } from './Pick.jsx';
 import { labelOf } from './pick.js';
 import { History } from './History.jsx';
@@ -57,17 +58,40 @@ const nameBar = size => size + 9;
 // and its name comes back as soon as you come in far enough to read it. Measured rather
 // than guessed at from the letter count, because a name is proportional text and `W` is
 // four times `i`.
+//
+// Kept once measured. The labels are placed again on every drawn frame of a zoom, and
+// measuring eighty names sixty times a second is the same eighty answers every time.
 let ruler = null;
+const widths = new Map();
 function nameWidth(text, size) {
   if (!text) return 0;
+  const key = size + '|' + text;
+  const had = widths.get(key);
+  if (had !== undefined) return had;
   if (!ruler && typeof document !== 'undefined') {
     const canvas = document.createElement('canvas');
     ruler = canvas.getContext ? canvas.getContext('2d') : null;
   }
-  if (!ruler) return String(text).length * size * 0.56;
-  ruler.font = `600 ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
-  return ruler.measureText(String(text)).width;
+  let width;
+  if (!ruler) width = String(text).length * size * 0.56;
+  else {
+    ruler.font = `600 ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
+    width = ruler.measureText(String(text)).width;
+  }
+  if (widths.size > 4000) widths.clear();
+  widths.set(key, width);
+  return width;
 }
+
+// How long the board must have been still before it counts as at rest: long enough to
+// span the gap between two wheel events of one gesture, short enough that the frames you
+// stopped at start at once.
+const SETTLE_AFTER = 120;
+// While moving, the zoom handed to the stylesheet is only written again once it is this
+// far from the last one written. Every element in the world inherits it, so each write
+// restyles all of them; a stroke a few per cent off its width for the length of a pinch
+// is not something anybody sees, and it is exact again the moment the board stops.
+const ZOOM_STEP = 0.04;
 
 export function Board({
   frames, bands = [], onResize, onFit, onBezel, onReload, onDrop,
@@ -90,7 +114,7 @@ export function Board({
   const pickWorldRef = useRef(null);
   // The pointer has been on a frame long enough that it is probably about to be chosen.
   const warming = useRef(0);
-  const [view, setView] = useState(() => {
+  const [startView] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('st-view:' + storageKey) || 'null');
       if (saved && typeof saved.k === 'number') return saved;
@@ -102,38 +126,93 @@ export function Board({
   // Where the board really is, between one drawn frame and the next.
   //
   // Moving used to be React state, so a trackpad's hundred events a second were a
-  // hundred renders of everything on the board. Nothing about a frame changes when the
-  // board moves, only where the whole layer is drawn, so the move is written straight
-  // onto that layer and React is told once a frame, for the labels and the readout.
-  const live = useRef(view);
+  // hundred renders of everything on the board. Then it was React state set once a
+  // frame, which was still a render of the whole board sixty times a second for a move
+  // that changes nothing on it but where one layer is drawn. Now nothing in React hears
+  // about a move at all: the layer's transform is written here, the labels move
+  // themselves (see Labels), and the board renders only for what really changes.
+  const live = useRef(startView);
   // Which frames run, which are a picture, which are nothing: worked out from where the
-  // board is looking, every time it moves, and handed on only where it changed.
+  // board is looking once it has come to rest, and handed on only where it changed.
   const sleeper = useRef(null);
   if (!sleeper.current) sleeper.current = createSleeper();
-  const paint = useCallback(() => {
-    const at = live.current;
+  // Whoever draws something from where the board is, told on every drawn frame.
+  const watchers = useRef(new Set());
+  const camera = useMemo(() => ({
+    live,
+    watch(fn) { watchers.current.add(fn); return () => watchers.current.delete(fn); }
+  }), []);
+  const moving = useRef(false);
+  const settleTimer = useRef(0);
+  const zoomWritten = useRef(NaN);
+  const boardRect = useRef(null);
+
+  // The zoom as the stylesheet reads it: --k for what is sized against it, --zoom for
+  // what stays one pixel thick however far in or out the board is.
+  const writeZoom = useCallback(k => {
+    zoomWritten.current = k;
     const el = worldRef.current;
     if (el) {
-      el.style.transform = `translate3d(${at.x}px, ${at.y}px, 0) scale(${at.k})`;
-      el.style.setProperty('--k', String(Math.max(0.2, Math.min(1, at.k))));
-      // The real zoom, for what the board draws over a frame and wants to stay one
-      // pixel thick however far in or out it is.
-      el.style.setProperty('--zoom', String(at.k));
+      el.style.setProperty('--k', String(Math.max(0.2, Math.min(1, k))));
+      el.style.setProperty('--zoom', String(k));
     }
+    const over = pickWorldRef.current;
+    if (over) over.style.setProperty('--zoom', String(k));
+  }, []);
+
+  const paint = useCallback(() => {
+    const at = live.current;
+    const t = `translate3d(${at.x}px, ${at.y}px, 0) scale(${at.k})`;
+    const el = worldRef.current;
+    if (el) el.style.transform = t;
     // What is drawn over the chosen frame moves exactly as the world does.
     const over = pickWorldRef.current;
-    if (over) {
-      over.style.transform = `translate3d(${at.x}px, ${at.y}px, 0) scale(${at.k})`;
-      over.style.setProperty('--zoom', String(at.k));
+    if (over) over.style.transform = t;
+    const was = zoomWritten.current;
+    if (!moving.current || !(Math.abs(at.k / was - 1) < ZOOM_STEP)) writeZoom(at.k);
+    for (const fn of watchers.current) fn(at, !moving.current);
+  }, [writeZoom]);
+
+  // At rest: the exact zoom, the frames that should run, the labels placed exactly, and
+  // where the board is written down for next time.
+  const settle = useCallback(() => {
+    settleTimer.current = 0;
+    if (!moving.current) return;
+    moving.current = false;
+    const at = live.current;
+    if (boardRef.current) boardRef.current.classList.remove('is-moving');
+    setBoardMoving(false);
+    writeZoom(at.k);
+    sleeper.current.settled(at);
+    for (const fn of watchers.current) fn(at, true);
+    // Writing to storage is synchronous, so it waits for the board to stop rather than
+    // happening sixty times a second for an answer nobody reads until the window opens.
+    try { localStorage.setItem('st-view:' + storageKey, JSON.stringify(at)); } catch (_) {}
+  }, [writeZoom, storageKey]);
+
+  // One drawn frame of movement: the layer, the labels, and the clock that says when it
+  // has stopped. The class on the board is what turns off what is expensive to draw while
+  // it moves (shell.css, "while the board moves").
+  const frameOfMotion = useCallback(() => {
+    if (!moving.current) {
+      moving.current = true;
+      if (boardRef.current) boardRef.current.classList.add('is-moving');
+      setBoardMoving(true);
     }
-    sleeper.current.update({ view: at });
-    setView(at);
-  }, []);
+    paint();
+    sleeper.current.moved(live.current);
+    clearTimeout(settleTimer.current);
+    settleTimer.current = setTimeout(settle, SETTLE_AFTER);
+  }, [paint, settle]);
+
   const beat = useRef(null);
-  if (!beat.current) beat.current = onEachFrame(paint);
+  const motionRef = useRef(frameOfMotion);
+  motionRef.current = frameOfMotion;
+  if (!beat.current) beat.current = onEachFrame(() => motionRef.current());
 
   // Every move goes through here: a whole new place, or a change to the one it is at.
-  const move = useCallback(next => {
+  // Drawn on the next frame, or in this one when the caller is already inside a frame.
+  const move = useCallback((next, now) => {
     const was = live.current;
     const to = typeof next === 'function' ? next(was) : next;
     const k = Math.min(MAX, Math.max(MIN, to.k === undefined ? was.k : to.k));
@@ -141,7 +220,8 @@ export function Board({
     const y = to.y === undefined ? was.y : to.y;
     if (x === was.x && y === was.y && k === was.k) return;
     live.current = { x, y, k };
-    beat.current.ask();
+    if (now) { beat.current.stop(); motionRef.current(); }
+    else beat.current.ask();
   }, []);
 
   // The first draw, and the last one: the layer is written to directly, so it has to be
@@ -151,6 +231,8 @@ export function Board({
     return () => {
       if (beat.current) beat.current.stop();
       if (sleeper.current) sleeper.current.stop();
+      clearTimeout(settleTimer.current);
+      setBoardMoving(false);
     };
   }, [paint]);
   const [selected, setSelected] = useState('');
@@ -181,16 +263,28 @@ export function Board({
   const [settling, setSettling] = useState(false);
 
   // The labels are placed in the viewport, so the viewport's size is part of placing them.
+  //
+  // Where the board sits in the window is kept as well. Zooming around the pointer needs
+  // it on every drawn frame, and asking the browser in the middle of a gesture, right
+  // after the layer was moved, is a layout forced in the one place it costs the most.
   useEffect(() => {
     const el = boardRef.current;
     if (!el) return;
-    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const read = () => {
+      boardRect.current = el.getBoundingClientRect();
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setSize(was => (was.w === w && was.h === h ? was : { w, h }));
+    };
     read();
-    if (typeof ResizeObserver === 'undefined') return;
+    window.addEventListener('resize', read);
+    if (typeof ResizeObserver === 'undefined') return () => window.removeEventListener('resize', read);
     const ro = new ResizeObserver(read);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => { ro.disconnect(); window.removeEventListener('resize', read); };
   }, []);
+  const rectOf = () => boardRect.current
+    || (boardRef.current ? (boardRect.current = boardRef.current.getBoundingClientRect()) : { left: 0, top: 0, width: size.w, height: size.h });
 
   const frame = frames.find(f => f.id === selected) || null;
 
@@ -254,16 +348,6 @@ export function Board({
   }, [selected, frames]);
 
   useEffect(() => { if (onSection) onSection(chosenBand); }, [chosenBand, onSection]);
-
-  // Where the board was left, written once the moving stops. Writing to storage is a
-  // synchronous thing, and doing it on every drawn frame of a pan is sixty of them a
-  // second for an answer nobody reads until the window opens again.
-  useEffect(() => {
-    const id = setTimeout(() => {
-      try { localStorage.setItem('st-view:' + storageKey, JSON.stringify(view)); } catch (_) {}
-    }, 400);
-    return () => clearTimeout(id);
-  }, [view, storageKey]);
 
   // When the line changes, because a frame was deleted or moved or made, the rest of it
   // slides to where it now belongs rather than jumping. Only then: panning and zooming
@@ -337,19 +421,19 @@ export function Board({
     };
   }, [bands, lanes, frames]);
 
-  const zoomAt = useCallback((clientX, clientY, factor) => {
-    const rect = boardRef.current.getBoundingClientRect();
+  const zoomAt = useCallback((clientX, clientY, factor, now) => {
+    const rect = rectOf();
     const px = clientX - rect.left;
     const py = clientY - rect.top;
     move(v => {
       const k = Math.min(MAX, Math.max(MIN, v.k * factor));
       if (k === v.k) return v;
       return { k, x: px - (px - v.x) * (k / v.k), y: py - (py - v.y) * (k / v.k) };
-    });
+    }, now);
   }, [move]);
 
   const centre = factor => {
-    const r = boardRef.current.getBoundingClientRect();
+    const r = rectOf();
     zoomAt(r.left + r.width / 2, r.top + r.height / 2, factor);
   };
 
@@ -378,7 +462,7 @@ export function Board({
       }
     }
 
-    const rect = boardRef.current.getBoundingClientRect();
+    const rect = rectOf();
     const pad = 56;
     // Everything on the board, however far out that is. A board with one very tall
     // screen on it fits at a few percent, and that is the right answer: it is the whole
@@ -400,7 +484,7 @@ export function Board({
   const fitBand = useCallback(id => {
     const band = bands.find(b => b.id === id);
     if (!band || !boardRef.current) return;
-    const rect = boardRef.current.getBoundingClientRect();
+    const rect = rectOf();
     const pad = 56;
     const k = Math.min(MAX, Math.max(MIN, Math.min(
       (rect.width - pad * 2) / Math.max(1, band.width),
@@ -420,7 +504,7 @@ export function Board({
   const centreOn = useCallback(id => {
     const f = frames.find(x => x.id === id);
     if (!f || !boardRef.current) return;
-    const rect = boardRef.current.getBoundingClientRect();
+    const rect = rectOf();
     const pad = 64;
     // By its width rather than its whole height. A screen showing its full content can be
     // forty thousand pixels tall, and fitting that would draw it as a hairline: across is
@@ -476,9 +560,11 @@ export function Board({
     // actually uses, and the movement is gathered up and applied once a frame.
     const held = holdWheel();
     const gathered = { dx: 0, dy: 0, scale: 1, x: 0, y: 0, zooming: false };
+    // Applied and drawn in the same frame the events were gathered for. Handing the move
+    // on to be drawn on the frame after put every wheel a frame behind the hand.
     const apply = () => {
-      if (gathered.zooming) zoomAt(gathered.x, gathered.y, gathered.scale);
-      else move(v => ({ ...v, x: v.x - gathered.dx, y: v.y - gathered.dy }));
+      if (gathered.zooming) zoomAt(gathered.x, gathered.y, gathered.scale, true);
+      else move(v => ({ ...v, x: v.x - gathered.dx, y: v.y - gathered.dy }), true);
       gathered.dx = 0;
       gathered.dy = 0;
       gathered.scale = 1;
@@ -565,7 +651,9 @@ export function Board({
       // corner is inside the board element, so its wheel arrives here too, and the board
       // was moving under a list somebody was reading down.
       if (ev.target.closest && ev.target.closest('.st-scrolls')) return;
-      if (scrollInside(ev)) return;
+      // Mid-gesture the wheel stays the board's wherever the pointer has got to: a pan
+      // that crosses the chosen frame must not turn into a scroll of the page inside it.
+      if (!moving.current && scrollInside(ev)) return;
       ev.preventDefault();
       const step = wheelStep(ev, held);
       if (step.kind === 'zoom') {
@@ -588,7 +676,7 @@ export function Board({
     const frameUnder = target => {
       const node = target && target.closest && target.closest('.st-frame');
       if (!node) return null;
-      return frames.find(frame => frame.id === node.getAttribute('data-id')) || null;
+      return framesRef.current.find(frame => frame.id === node.getAttribute('data-id')) || null;
     };
 
     const onRightDown = ev => {
@@ -622,7 +710,7 @@ export function Board({
       el.removeEventListener('contextmenu', onMenu, true);
       el.removeEventListener('wheel', onWheel);
     };
-  }, [zoomAt, move, frames, select]);
+  }, [zoomAt, move, select]);
 
   useEffect(() => {
     const onKey = ev => {
@@ -709,7 +797,8 @@ export function Board({
   };
 
   const world = e => {
-    const rect = boardRef.current.getBoundingClientRect();
+    const rect = rectOf();
+    const view = live.current;
     return {
       x: (e.clientX - rect.left - view.x) / view.k,
       y: (e.clientY - rect.top - view.y) / view.k
@@ -727,10 +816,11 @@ export function Board({
     const move = e => {
       if (!moved && Math.abs(e.clientX - startX) + Math.abs(e.clientY - startY) < 6) return;
       moved = true;
+      const k = live.current.k;
       setDrag({
         id: f.id,
-        dx: (e.clientX - startX) / view.k,
-        dy: (e.clientY - startY) / view.k,
+        dx: (e.clientX - startX) / k,
+        dy: (e.clientY - startY) / k,
         target: targetAt(world(e), f.id)
       });
     };
@@ -758,6 +848,7 @@ export function Board({
     const startY = ev.clientY;
     const w0 = f.width;
     const h0 = f.height;
+    const view = live.current;
     const next = e => ({
       width: axis === 'y' ? w0 : Math.max(200, Math.round(w0 + (e.clientX - startX) / view.k)),
       height: axis === 'x' ? h0 : Math.max(200, Math.round(h0 + (e.clientY - startY) / view.k))
@@ -772,6 +863,16 @@ export function Board({
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+  };
+
+  // What the frames and the labels call, read when they are pressed rather than handed
+  // to them, so a handler that is a new function on every render does not render every
+  // frame and every label again with it.
+  const act = useRef({});
+  act.current = {
+    select, centreOn, startResize, startDrag, sectionMenu, setInside, setMenu,
+    setChosenBand, setPickedBand, setRenaming, setNaming, warming,
+    onRenameSection, onMoveSection, onRemoveSection, onRename
   };
 
   const worldInside = useMemo(() => (
@@ -800,52 +901,19 @@ export function Board({
         </div>
       ) : null}
 
-      {frames.map(f => {
-        const isSelected = f.id === selected;
-        const isDragging = drag?.id === f.id;
-        return (
-          <div
-            key={f.id}
-            data-id={f.id}
-            className={'st-frame' + (isSelected ? ' is-selected' : '') + (f.id === inside ? ' is-inside' : '') + (isDragging ? ' is-moving' : '')}
-            style={{
-              left: f.x,
-              top: f.y,
-              width: f.width,
-              transform: isDragging ? `translate(${drag.dx}px, ${drag.dy}px)` : undefined
-            }}
-            // Choosing a frame does not move the board. It used to bring the frame into
-            // the middle at a zoom it fits, which threw away wherever you had got to:
-            // you line two frames up to compare them, click one, and the other is gone.
-            // Ctrl or Cmd with the click is how you ask for it to be fitted, and the 2
-            // key still fits whatever is chosen.
-            onPointerDown={ev => {
-              if (f.id !== selected) select(f.id);
-              if (ev.ctrlKey || ev.metaKey) centreOn(f.id);
-            }}
-            onPointerEnter={() => { clearTimeout(warming.current); warming.current = setTimeout(() => warmAhead(f), 350); }}
-            onPointerLeave={() => clearTimeout(warming.current)}
-            onDoubleClick={() => setInside(f.id)}
-            onContextMenu={ev => {
-              ev.preventDefault();
-              select(f.id);
-              setMenu({ frame: f, x: ev.clientX, y: ev.clientY });
-            }}
-          >
-            {f.body}
-
-            {isSelected ? (
-              <>
-                <span className="st-handle st-handle--e" onPointerDown={e => startResize(e, f, 'x')} />
-                <span className="st-handle st-handle--s" onPointerDown={e => startResize(e, f, 'y')} />
-                <span className="st-handle st-handle--se" onPointerDown={e => startResize(e, f, 'xy')} />
-              </>
-            ) : null}
-          </div>
-        );
-      })}
+      {frames.map(f => (
+        <FrameBox
+          key={f.id}
+          f={f}
+          selected={f.id === selected}
+          inside={f.id === inside}
+          dx={drag?.id === f.id ? drag.dx : null}
+          dy={drag?.id === f.id ? drag.dy : null}
+          act={act}
+        />
+      ))}
     </>
-  ), [frames, bands, drag, selected, pickedBand, inside, select, centreOn, startResize]);
+  ), [frames, bands, drag, selected, pickedBand, inside]);
 
   return (
     <SleeperContext.Provider value={sleeper.current}>
@@ -872,7 +940,7 @@ export function Board({
           crosses them. A layer of its own that moves as the world does, so choosing an
           element redraws that layer and not every frame on the board. */}
       <div ref={pickWorldRef} className="st-world st-world--pick">
-        {frame && pick.live && !drag ? (
+        {frame && pick.live && !drag && !frame.blocked ? (
           <PickLayer pick={pick} frame={frame} onEnter={() => setInside(frame.id)} />
         ) : null}
       </div>
@@ -882,221 +950,25 @@ export function Board({
           unreadable and anything that grows it back collides with the label above. Here
           they are placed by converting world coordinates to the screen, so a title is
           the same size at any zoom: a section's name sits on the top left corner of its
-          own box, and a frame's name is held below it, inside that box. */}
-      {/* How much a label says depends on how far out the board is. Zoomed out, the
-          world shrinks but a label cannot, so saying everything about every frame turns
-          the board into a wall of text over the work. Below the zoom a name can be read
-          at, the board is shapes and nothing else, names and sections alike; a frame's
-          name comes back at 30%, its size and its file at 45%, and the one you are
-          working on says everything at any distance. */}
-      <div
-        className={'st-labels is-' + (view.k >= 0.45 ? 'full' : view.k >= READABLE ? 'brief' : 'quiet') + (settling ? ' is-settling' : '')}
-        /* Every section's name is the same size, and that size is the board's: one
-           number, read by the stylesheet, rather than a style on each one. */
-        style={{ '--name': nameSize(view.k) + 'px' }}
-      >
-        {bands.filter(band => band.chrome).map((band, i, shown) => {
-          // A section's name sits above the top left corner of its own box and stays
-          // there. It does not follow the window down the board: a name that slides
-          // along as you scroll is a name floating over the work, and then there is no
-          // telling by looking which box it belongs to. Scroll the box's top off the
-          // window and its name goes with it, which is what the contents in the corner
-          // is for.
-          const left = view.x + band.x * view.k;
-          const right = left + band.width * view.k;
-          const top = view.y + band.y * view.k;
-          const bottom = top + band.height * view.k;
-          const text = nameSize(view.k);
-          const bar = nameBar(text);
-          // The air above the box is world air, so far enough out there is not a name's
-          // worth of it left. A name is never written on the box before it: when the gap
-          // runs out it comes down onto its own box's top edge, over its own padding,
-          // which is its own ground.
-          //
-          // Only a box really above this one counts: overlapping it across and ending
-          // above its top. With sections side by side the one before in the list is the
-          // neighbour to the left, whose bottom is far below this top, and every name
-          // after the first was pushed down onto its own box's edge.
-          const lid = shown.reduce((most, b) => {
-            if (b === band || b.y + b.height > band.y) return most;
-            if (b.x >= band.x + band.width || b.x + b.width <= band.x) return most;
-            return Math.max(most, view.y + (b.y + b.height) * view.k + 2);
-          }, -Infinity);
-          const at = Math.max(top - bar - 8, Math.min(lid, top + 4));
-          // Off the window, or more name than box: a word wider than the thing it names
-          // is a word across the work.
-          if (at < 4 || at > size.h - bar - 8 || right < 24 || left > size.w - 24) return null;
-          if (nameWidth(band.name, text + 1) + 34 > band.width * view.k) return null;
-          return (
-          <div
-            key={band.id}
-            className={'st-band-bar'
-              + (drag?.target?.section === band.id ? ' is-target' : '')
-              + (band.id === pickedBand ? ' is-chosen' : '')}
-            onPointerDown={ev => { ev.stopPropagation(); if (ev.button === 0) { setChosenBand(band.id); setPickedBand(band.id); select(''); } }}
-            onContextMenu={ev => sectionMenu(ev, band)}
-            style={{ left, top: at }}
-          >
-            {renaming === band.id ? (
-              <input
-                className="st-band-name-input"
-                defaultValue={band.name}
-                autoFocus
-                onBlur={e => { setRenaming(''); onRenameSection(band.id, e.target.value); }}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') e.currentTarget.blur();
-                  if (e.key === 'Escape') setRenaming('');
-                }}
-              />
-            ) : (
-              <b onDoubleClick={() => setRenaming(band.id)} title="Double-click to rename">{band.name}</b>
-            )}
-            <span className="st-band-count">{band.count}</span>
-            {onMoveSection ? (
-              <>
-                <button
-                  className="st-band-move"
-                  title="Move this section up"
-                  disabled={band.id === bands[0]?.id}
-                  onClick={() => onMoveSection(band.id, -1)}
-                >
-                  &#9650;
-                </button>
-                <button
-                  className="st-band-move"
-                  title="Move this section down"
-                  disabled={band.id === bands[bands.length - 1]?.id}
-                  onClick={() => onMoveSection(band.id, 1)}
-                >
-                  &#9660;
-                </button>
-              </>
-            ) : null}
-            <button
-              className="st-band-x"
-              title={band.count ? 'Remove this section. Its frames move to the one above.' : 'Remove this section'}
-              onClick={() => onRemoveSection(band.id)}
-            >
-              &times;
-            </button>
-          </div>
-          );
-        })}
-
-        {frames.map(f => {
-          // A name for a frame nobody can see is a name nobody can read. On a board of
-          // eighty frames that is seventy of them, placed again every time the board
-          // moves, so the ones off the edge are not drawn at all.
-          const x = view.x + f.x * view.k;
-          const width = f.width * view.k;
-          const y = view.y + f.y * view.k;
-          if (x > size.w + 80 || x + width < -80 || y > size.h + 40 || y + f.height * view.k < -80) return null;
-          // A name wider than the frame it names is not hidden and not cut off with
-          // dots: it runs to the frame's own edge and fades out there, and hovering it
-          // gives you the whole of it. Every name on the board comes and goes together
-          // with the zoom, so there is never a row where some frames are named and
-          // others are not.
-          const text = nameSize(view.k);
-          const cut = nameWidth(f.title, text) + 16 > width;
-
-          const band = bands.find(b => b.id === f.section);
-          const dx = drag?.id === f.id ? drag.dx * view.k : 0;
-          const dy = drag?.id === f.id ? drag.dy * view.k : 0;
-          // A name sits in the strip of box above its own frame, and that strip is world
-          // air: at half the zoom there is half as much of it. So the name is lifted by
-          // as much as there is room for, never by more. Lifted by a fixed thirty pixels
-          // it came down over the top of the screen it names as soon as the board was
-          // pulled back, which is a word written across the work.
-          const bar = nameBar(text);
-          const room = band && band.chrome ? (band.inset || 0) * view.k : Infinity;
-          const lift = Math.min(bar + 5, Math.max(2, room - 2));
-          const top = view.y + f.y * view.k - lift;
-          return (
-            <div
-              key={f.id}
-              className={'st-frame-bar' + (cut ? ' is-cut' : '') + (f.id === selected ? ' is-selected' : '')}
-              style={{
-                left: view.x + f.x * view.k + dx,
-                top: top + dy,
-                // Never wider than the frame it names, so two names cannot run into
-                // each other. Shorter than that if the name is short.
-                maxWidth: Math.max(44, f.width * view.k)
-              }}
-              onPointerDown={ev => {
-                if (naming === f.id) return;
-                select(f.id);
-                startDrag(ev, f);
-              }}
-            >
-              {naming === f.id ? (
-                <input
-                  className="st-name-input"
-                  defaultValue={f.title}
-                  autoFocus
-                  onPointerDown={e => e.stopPropagation()}
-                  onBlur={e => { setNaming(''); onRename(f.id, e.target.value); }}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    if (e.key === 'Escape') setNaming('');
-                  }}
-                />
-              ) : (
-                <b
-                  onDoubleClick={() => { if (f.canRename && onRename) setNaming(f.id); }}
-                  title={f.canRename ? 'Double-click to rename' : undefined}
-                >
-                  {f.title}
-                </b>
-              )}
-              {/* One press that always works. The right button is not ours to rely on:
-                  inside an editor's panel the editor can take it before the page ever
-                  sees it, and then nothing happens, which is worse than no menu at all. */}
-              <button
-                className="st-bar-more"
-                title="What can be done to this frame"
-                aria-label="What can be done to this frame"
-                onPointerDown={ev => ev.stopPropagation()}
-                onClick={ev => {
-                  ev.stopPropagation();
-                  select(f.id);
-                  const box = ev.currentTarget.getBoundingClientRect();
-                  setMenu({ frame: f, x: Math.round(box.left), y: Math.round(box.bottom + 4) });
-                }}
-              >
-                <MoreIcon />
-              </button>
-
-              {/* The name, and what the board has to say about this frame right now.
-                  Everything you can do to it is under the right button, so none of it
-                  is here: a row of buttons over every frame is a row you read past,
-                  and the board is for looking at the work.
-                  What the last check found is not here either: a number after every
-                  name is a row of numbers down the board, and it already says so on the
-                  bar along the bottom when the frame is chosen. */}
-              {/* A screen scrolls down, and that is what it is for. One that scrolls
-                  across has something wider than the screen, which is a mistake on any
-                  device, so it says so where the frame's name is. */}
-              {f.sideways ? (
-                <span
-                  className="st-found st-wide"
-                  title={`The page is ${f.sideways.by}px wider than this frame${f.sideways.clipped ? ', and hides it instead of scrolling' : ', so there is a horizontal scrollbar'}. Check this frame to see what is wider.`}
-                >
-                  {f.sideways.clipped ? 'Cut off at the side' : 'Scrolls sideways'}
-                </span>
-              ) : null}
-              {f.stale ? (
-                <span
-                  className="st-found st-wide"
-                  title={`The code this page was drawn from is newer than the page: ${f.stale.join(', ')}. The page may no longer match it.`}
-                >
-                  Code changed
-                </span>
-              ) : null}
-              {f.note ? <span className="st-said">{f.note}</span> : null}
-            </div>
-          );
-        })}
-      </div>
+          own box, and a frame's name is held below it, inside that box.
+          How much a label says depends on how far out the board is: below the zoom a
+          name can be read at, the board is shapes and nothing else, names and sections
+          alike; a frame's name comes back at 30%, its size and its file at 45%, and the
+          one you are working on says everything at any distance. */}
+      <Labels
+        camera={camera}
+        size={size}
+        bands={bands}
+        frames={frames}
+        selected={selected}
+        drag={drag}
+        pickedBand={pickedBand}
+        renaming={renaming}
+        naming={naming}
+        settling={settling}
+        canMove={!!onMoveSection}
+        act={act}
+      />
 
       {!frames.length && !bands.length ? <div className="st-empty">{empty}</div> : null}
 
@@ -1191,6 +1063,325 @@ export function Board({
     </SleeperContext.Provider>
   );
 }
+
+
+// The names over the board: each section's and each frame's, in screen pixels.
+//
+// They are their own component so that moving the board does not render the board. A pan
+// moves the whole layer they sit in, the same way the world is moved, and they are only
+// placed again when the zoom changes, when the layer has slid a third of a window from
+// where they were placed (they are placed that far past every edge while it moves, so
+// nothing is missing on the way), or once the board has come to rest. A zoom places them
+// in the same frame the world is drawn in, so a name never trails the thing it names.
+const Labels = memo(function Labels({ camera, size, bands, frames, selected, drag, pickedBand, renaming, naming, settling, canMove, act }) {
+  const layer = useRef(null);
+  // Where the board was when they were last placed, and whether it was moving then.
+  const [placed, setPlaced] = useState(() => ({ view: camera.live.current, moving: false }));
+  const was = useRef(placed);
+  was.current = placed;
+  const sizeNow = useRef(size);
+  sizeNow.current = size;
+
+  // After every placing, the layer sits where it was placed for: nowhere, unless the
+  // board has moved again since.
+  useLayoutEffect(() => {
+    const at = camera.live.current;
+    const v = placed.view;
+    const el = layer.current;
+    if (el) el.style.transform = at.k === v.k && (at.x !== v.x || at.y !== v.y) ? `translate3d(${at.x - v.x}px, ${at.y - v.y}px, 0)` : '';
+  });
+
+  useEffect(() => camera.watch((at, still) => {
+    const v = was.current.view;
+    const el = layer.current;
+    if (at.x === v.x && at.y === v.y && at.k === v.k) {
+      if (el) el.style.transform = '';
+      if (still && was.current.moving) setPlaced({ view: at, moving: false });
+      return;
+    }
+    const dx = at.x - v.x;
+    const dy = at.y - v.y;
+    const { w, h } = sizeNow.current;
+    if (!still && was.current.moving && at.k === v.k && Math.abs(dx) < w / 3 && Math.abs(dy) < h / 3) {
+      if (el) el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      return;
+    }
+    const next = { view: at, moving: !still };
+    if (still) setPlaced(next);
+    else flushSync(() => setPlaced(next));
+  }), [camera]);
+
+  const view = placed.view;
+  // How far past each edge a name is placed: a third of the window while the board
+  // moves, so the layer can slide that far before anything has to be placed again, and
+  // nothing at rest.
+  const sx = placed.moving ? size.w / 3 : 0;
+  const sy = placed.moving ? size.h / 3 : 0;
+
+  return (
+      <div
+        className={'st-labels is-' + (view.k >= 0.45 ? 'full' : view.k >= READABLE ? 'brief' : 'quiet') + (settling ? ' is-settling' : '')}
+        /* Every section's name is the same size, and that size is the board's: one
+           number, read by the stylesheet, rather than a style on each one. */
+        style={{ '--name': nameSize(view.k) + 'px' }}
+      >
+        <div ref={layer} className="st-labels-move">
+        {bands.filter(band => band.chrome).map((band, i, shown) => {
+          // A section's name sits above the top left corner of its own box and stays
+          // there. It does not follow the window down the board: a name that slides
+          // along as you scroll is a name floating over the work, and then there is no
+          // telling by looking which box it belongs to. Scroll the box's top off the
+          // window and its name goes with it, which is what the contents in the corner
+          // is for.
+          const left = view.x + band.x * view.k;
+          const right = left + band.width * view.k;
+          const top = view.y + band.y * view.k;
+          const bottom = top + band.height * view.k;
+          const text = nameSize(view.k);
+          const bar = nameBar(text);
+          // The air above the box is world air, so far enough out there is not a name's
+          // worth of it left. A name is never written on the box before it: when the gap
+          // runs out it comes down onto its own box's top edge, over its own padding,
+          // which is its own ground.
+          //
+          // Only a box really above this one counts: overlapping it across and ending
+          // above its top. With sections side by side the one before in the list is the
+          // neighbour to the left, whose bottom is far below this top, and every name
+          // after the first was pushed down onto its own box's edge.
+          const lid = shown.reduce((most, b) => {
+            if (b === band || b.y + b.height > band.y) return most;
+            if (b.x >= band.x + band.width || b.x + b.width <= band.x) return most;
+            return Math.max(most, view.y + (b.y + b.height) * view.k + 2);
+          }, -Infinity);
+          const at = Math.max(top - bar - 8, Math.min(lid, top + 4));
+          // Off the window, or more name than box: a word wider than the thing it names
+          // is a word across the work.
+          if (at < 4 - sy || at > size.h - bar - 8 + sy || right < 24 - sx || left > size.w - 24 + sx) return null;
+          if (nameWidth(band.name, text + 1) + 34 > band.width * view.k) return null;
+          return (
+          <div
+            key={band.id}
+            className={'st-band-bar'
+              + (drag?.target?.section === band.id ? ' is-target' : '')
+              + (band.id === pickedBand ? ' is-chosen' : '')}
+            onPointerDown={ev => { ev.stopPropagation(); if (ev.button === 0) { act.current.setChosenBand(band.id); act.current.setPickedBand(band.id); act.current.select(''); } }}
+            onContextMenu={ev => act.current.sectionMenu(ev, band)}
+            style={{ left, top: at }}
+          >
+            {renaming === band.id ? (
+              <input
+                className="st-band-name-input"
+                defaultValue={band.name}
+                autoFocus
+                onBlur={e => { act.current.setRenaming(''); act.current.onRenameSection(band.id, e.target.value); }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') act.current.setRenaming('');
+                }}
+              />
+            ) : (
+              <b onDoubleClick={() => act.current.setRenaming(band.id)} title="Double-click to rename">{band.name}</b>
+            )}
+            <span className="st-band-count">{band.count}</span>
+            {canMove ? (
+              <>
+                <button
+                  className="st-band-move"
+                  title="Move this section up"
+                  disabled={band.id === bands[0]?.id}
+                  onClick={() => act.current.onMoveSection(band.id, -1)}
+                >
+                  &#9650;
+                </button>
+                <button
+                  className="st-band-move"
+                  title="Move this section down"
+                  disabled={band.id === bands[bands.length - 1]?.id}
+                  onClick={() => act.current.onMoveSection(band.id, 1)}
+                >
+                  &#9660;
+                </button>
+              </>
+            ) : null}
+            <button
+              className="st-band-x"
+              title={band.count ? 'Remove this section. Its frames move to the one above.' : 'Remove this section'}
+              onClick={() => act.current.onRemoveSection(band.id)}
+            >
+              &times;
+            </button>
+          </div>
+          );
+        })}
+
+        {frames.map(f => {
+          // A name for a frame nobody can see is a name nobody can read. On a board of
+          // eighty frames that is seventy of them, placed again every time the board
+          // moves, so the ones off the edge are not drawn at all.
+          const x = view.x + f.x * view.k;
+          const width = f.width * view.k;
+          const y = view.y + f.y * view.k;
+          if (x > size.w + 80 + sx || x + width < -80 - sx || y > size.h + 40 + sy || y + f.height * view.k < -80 - sy) return null;
+          // A name wider than the frame it names is not hidden and not cut off with
+          // dots: it runs to the frame's own edge and fades out there, and hovering it
+          // gives you the whole of it. Every name on the board comes and goes together
+          // with the zoom, so there is never a row where some frames are named and
+          // others are not.
+          const text = nameSize(view.k);
+          const cut = nameWidth(f.title, text) + 16 > width;
+
+          const band = bands.find(b => b.id === f.section);
+          const dx = drag?.id === f.id ? drag.dx * view.k : 0;
+          const dy = drag?.id === f.id ? drag.dy * view.k : 0;
+          // A name sits in the strip of box above its own frame, and that strip is world
+          // air: at half the zoom there is half as much of it. So the name is lifted by
+          // as much as there is room for, never by more. Lifted by a fixed thirty pixels
+          // it came down over the top of the screen it names as soon as the board was
+          // pulled back, which is a word written across the work.
+          const bar = nameBar(text);
+          const room = band && band.chrome ? (band.inset || 0) * view.k : Infinity;
+          const lift = Math.min(bar + 5, Math.max(2, room - 2));
+          const top = view.y + f.y * view.k - lift;
+          return (
+            <div
+              key={f.id}
+              className={'st-frame-bar' + (cut ? ' is-cut' : '') + (f.id === selected ? ' is-selected' : '')}
+              style={{
+                left: view.x + f.x * view.k + dx,
+                top: top + dy,
+                // Never wider than the frame it names, so two names cannot run into
+                // each other. Shorter than that if the name is short.
+                maxWidth: Math.max(44, f.width * view.k)
+              }}
+              onPointerDown={ev => {
+                if (naming === f.id) return;
+                act.current.select(f.id);
+                act.current.startDrag(ev, f);
+              }}
+            >
+              {naming === f.id ? (
+                <input
+                  className="st-name-input"
+                  defaultValue={f.title}
+                  autoFocus
+                  onPointerDown={e => e.stopPropagation()}
+                  onBlur={e => { act.current.setNaming(''); act.current.onRename(f.id, e.target.value); }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.currentTarget.blur();
+                    if (e.key === 'Escape') act.current.setNaming('');
+                  }}
+                />
+              ) : (
+                <b
+                  onDoubleClick={() => { if (f.canRename && onRename) act.current.setNaming(f.id); }}
+                  title={f.canRename ? 'Double-click to rename' : undefined}
+                >
+                  {f.title}
+                </b>
+              )}
+              {/* One press that always works. The right button is not ours to rely on:
+                  inside an editor's panel the editor can take it before the page ever
+                  sees it, and then nothing happens, which is worse than no menu at all. */}
+              <button
+                className="st-bar-more"
+                title="What can be done to this frame"
+                aria-label="What can be done to this frame"
+                onPointerDown={ev => ev.stopPropagation()}
+                onClick={ev => {
+                  ev.stopPropagation();
+                  act.current.select(f.id);
+                  const box = ev.currentTarget.getBoundingClientRect();
+                  act.current.setMenu({ frame: f, x: Math.round(box.left), y: Math.round(box.bottom + 4) });
+                }}
+              >
+                <MoreIcon />
+              </button>
+
+              {/* The name, and what the board has to say about this frame right now.
+                  Everything you can do to it is under the right button, so none of it
+                  is here: a row of buttons over every frame is a row you read past,
+                  and the board is for looking at the work.
+                  What the last check found is not here either: a number after every
+                  name is a row of numbers down the board, and it already says so on the
+                  bar along the bottom when the frame is chosen. */}
+              {/* A screen scrolls down, and that is what it is for. One that scrolls
+                  across has something wider than the screen, which is a mistake on any
+                  device, so it says so where the frame's name is. */}
+              {f.sideways ? (
+                <span
+                  className="st-found st-wide"
+                  title={`The page is ${f.sideways.by}px wider than this frame${f.sideways.clipped ? ', and hides it instead of scrolling' : ', so there is a horizontal scrollbar'}. Check this frame to see what is wider.`}
+                >
+                  {f.sideways.clipped ? 'Cut off at the side' : 'Scrolls sideways'}
+                </span>
+              ) : null}
+              {f.stale ? (
+                <span
+                  className="st-found st-wide"
+                  title={`The code this page was drawn from is newer than the page: ${f.stale.join(', ')}. The page may no longer match it.`}
+                >
+                  Code changed
+                </span>
+              ) : null}
+              {f.note ? <span className="st-said">{f.note}</span> : null}
+            </div>
+          );
+        })}
+        </div>
+      </div>
+
+  );
+});
+
+// One frame on the board: where it is, its body, and what pressing it does. Its own
+// component, kept while nothing about it changes, so choosing a frame draws two of them
+// (the one let go and the one chosen) rather than every frame on the board.
+const FrameBox = memo(function FrameBox({ f, selected, inside, dx, dy, act }) {
+  const dragging = dx !== null;
+  return (
+    <div
+      data-id={f.id}
+      className={'st-frame' + (selected ? ' is-selected' : '') + (inside ? ' is-inside' : '') + (dragging ? ' is-moving' : '')}
+      style={{
+        left: f.x,
+        top: f.y,
+        width: f.width,
+        transform: dragging ? `translate(${dx}px, ${dy}px)` : undefined
+      }}
+      // Choosing a frame does not move the board. It used to bring the frame into
+      // the middle at a zoom it fits, which threw away wherever you had got to:
+      // you line two frames up to compare them, click one, and the other is gone.
+      // Ctrl or Cmd with the click is how you ask for it to be fitted, and the 2
+      // key still fits whatever is chosen.
+      onPointerDown={ev => {
+        if (!selected) act.current.select(f.id);
+        if (ev.ctrlKey || ev.metaKey) act.current.centreOn(f.id);
+      }}
+      onPointerEnter={() => {
+        const warming = act.current.warming;
+        clearTimeout(warming.current);
+        warming.current = setTimeout(() => warmAhead(f), 350);
+      }}
+      onPointerLeave={() => clearTimeout(act.current.warming.current)}
+      onDoubleClick={() => act.current.setInside(f.id)}
+      onContextMenu={ev => {
+        ev.preventDefault();
+        act.current.select(f.id);
+        act.current.setMenu({ frame: f, x: ev.clientX, y: ev.clientY });
+      }}
+    >
+      {f.body}
+
+      {selected ? (
+        <>
+          <span className="st-handle st-handle--e" onPointerDown={e => act.current.startResize(e, f, 'x')} />
+          <span className="st-handle st-handle--s" onPointerDown={e => act.current.startResize(e, f, 'y')} />
+          <span className="st-handle st-handle--se" onPointerDown={e => act.current.startResize(e, f, 'xy')} />
+        </>
+      ) : null}
+    </div>
+  );
+});
 
 // Three things, and no more: how big it is, a look over it, and what that look found.
 //

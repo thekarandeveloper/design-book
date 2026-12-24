@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useHash, parseRoute, go } from './useHash.js';
-import { find, getStudio, newFrame, onStudioChanged, runSetup, onSetupStep, reloadBoard, putSettings } from './api.js';
+import { find, getStudio, newFrame, onStudioChanged, runSetup, onSetupStep, reloadBoard, putSettings, serverDown, onServerHealth } from './api.js';
+import { keep } from './keep.js';
 import { FRAME_GROUPS } from './frames.js';
 import { PagesBoard } from './PagesBoard.jsx';
 import { Moodboard } from './Moodboard.jsx';
@@ -38,8 +39,27 @@ export function App() {
   const [section, setSection] = useState('');    // the section it has chosen, for a new frame
   const [focus, setFocus] = useState('');        // the frame to bring into view next
 
-  const reload = useCallback(() => getStudio().then(setStudio).catch(() => setStudio(null)), []);
+  // The answer is folded into the one already held, so a page that did not change is the
+  // same object it was and nothing drawn from it is drawn again (keep.js).
+  //
+  // A request that fails keeps what the board already has. It used to throw the studio
+  // away, and a server that blinked for a second, which is what a restart is, took the
+  // whole board down to "Reading the board folder..." and started every frame again from
+  // nothing when it came back. The banner says the server is away; the work stays put.
+  const reload = useCallback(() => getStudio().then(next => setStudio(was => keep(was, next))).catch(() => {}), []);
   useEffect(() => { reload(); }, [reload]);
+  // The first answer has not come: ask again, a little less often each time, rather than
+  // waiting forever on a request that was lost.
+  useEffect(() => {
+    if (studio) return;
+    let wait = 1000;
+    let timer;
+    const again = () => { timer = setTimeout(() => { reload(); wait = Math.min(8000, wait * 2); again(); }, wait); };
+    again();
+    return () => clearTimeout(timer);
+  }, [!!studio, reload]);
+  // Back after being away: what changed meanwhile was never announced, so it is asked for.
+  useEffect(() => onServerHealth(() => { if (!serverDown()) reload(); }), [reload]);
   useEffect(() => onStudioChanged(reload), [reload]);
 
   useEffect(() => {
@@ -117,7 +137,12 @@ export function App() {
   };
 
   if (!studio) {
-    return <div className="st-doc"><p className="st-note-line">Reading the board folder...</p></div>;
+    return (
+      <div className="st-doc">
+        <p className="st-note-line">Reading the board folder...</p>
+        <ServerAway />
+      </div>
+    );
   }
 
   const editing = route.view === 'edit';
@@ -153,6 +178,8 @@ export function App() {
         ? <AskScan count={studio.htmlFiles} board={studio.root} onAnswered={reload} />
         : null}
 
+      <ServerAway />
+
       {/* Floating, so the whole window belongs to the work and the controls sit over it. */}
       <header className="st-bar">
         {editing ? (
@@ -169,6 +196,20 @@ export function App() {
 
         <Search onPick={id => { go('/pages'); setFocus(id); }} />
       </header>
+    </div>
+  );
+}
+
+// The board server has stopped answering: one line for the whole board, with the one
+// thing that helps. Every frame waits quietly under it instead of each saying so itself.
+// It goes away on its own when the server answers again.
+function ServerAway() {
+  const down = useSyncExternalStore(onServerHealth, serverDown);
+  if (!down) return null;
+  return (
+    <div className="st-away" role="alert">
+      <span>The board server is not answering. Frames will carry on when it is back.</span>
+      <button className="st-btn" onClick={() => window.location.reload()}>Reload</button>
     </div>
   );
 }

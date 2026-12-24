@@ -1,9 +1,66 @@
 // One studio per open repo, so nothing here takes a project: the server already knows
 // which folder it is rooted at.
 
+// Whether the board server is answering at all.
+//
+// When it stops (the editor closed it, it restarted, the machine slept) every frame on the
+// board was asking on its own and saying so on its own, and fifty cards reading "the board
+// server is not answering" is fifty ways of saying one thing. So it is known here, once:
+// any request that gets no answer marks it down, any answer marks it up, and so does Vite's
+// own socket, which notices first. The board shows one banner and the frames wait quietly.
+const health = { down: false, since: 0, listeners: new Set() };
+const setDown = down => {
+  if (health.down === down) return;
+  health.down = down;
+  health.since = down ? Date.now() : 0;
+  for (const fn of [...health.listeners]) fn();
+};
+export const serverDown = () => health.down;
+export function onServerHealth(fn) {
+  health.listeners.add(fn);
+  return () => health.listeners.delete(fn);
+}
+// Resolves once the server answers again, or at once if it already does.
+export const serverBack = () => (health.down
+  ? new Promise(resolve => { const off = onServerHealth(() => { if (!health.down) { off(); resolve(); } }); })
+  : Promise.resolve());
+// Every request goes through here, so the one place that knows is never out of date.
+const reach = async (url, options) => {
+  try {
+    const res = await fetch(url, options);
+    setDown(false);
+    return res;
+  } catch (err) {
+    // Given up on purpose is not the server going away.
+    if (err && err.name !== 'AbortError') setDown(true);
+    throw err;
+  }
+};
+if (import.meta.hot) {
+  import.meta.hot.on('vite:ws:disconnect', () => setDown(true));
+  import.meta.hot.on('vite:ws:connect', () => setDown(false));
+}
+// While it is down, it is asked now and then whether it is back, so the banner goes away
+// on its own rather than only when somebody presses Reload.
+let probing = 0;
+onServerHealth(() => {
+  clearInterval(probing);
+  if (!health.down) return;
+  probing = setInterval(() => { fetch('/__api/studio', { method: 'HEAD' }).then(() => setDown(false), () => {}); }, 3000);
+});
+
+// A refusal carries the server's own sentence when it sent one, so a dialog can say what
+// went wrong ("Not exported. This page did not compile: ...") instead of only that it did.
 const json = async (url, options) => {
-  const res = await fetch(url, options);
-  if (!res.ok) throw new Error(`${options?.method || 'GET'} ${url} failed: ${res.status}`);
+  const res = await reach(url, options);
+  if (!res.ok) {
+    let said = '';
+    try { said = (await res.json()).error || ''; } catch (_) {}
+    const err = new Error(said || `${options?.method || 'GET'} ${url} failed: ${res.status}`);
+    err.status = res.status;
+    err.said = said;
+    throw err;
+  }
   return res.json();
 };
 
@@ -11,6 +68,11 @@ const send = (url, method, body) =>
   json(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export const getStudio = () => json('/__api/studio');
+// Which frames somebody is working on. The list is the file `.working`, written by the
+// agent doing the work; this writes it from the board, which is how a frame that was
+// left marked as being designed is let go: the ids given are the ones still being worked
+// on, and an empty list clears it.
+export const putWorking = ids => send('/__api/working', 'PUT', { ids });
 // Whether a frame's page is really being served, so the board can wait instead of
 // showing whatever error page the framework would have shown.
 export const isReady = page => json(`/__api/ready?page=${encodeURIComponent(page)}`);
@@ -133,7 +195,7 @@ export function onStudioChanged(handler) {
 //
 // These answer with the error rather than throwing on it: a page that is not being served
 // yet or an element that has gone is something to say on the panel, not an exception.
-const ask = (url, body, signal) => fetch(url, {
+const ask = (url, body, signal) => reach(url, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),

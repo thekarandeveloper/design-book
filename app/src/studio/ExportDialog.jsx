@@ -63,7 +63,9 @@ export function ExportDialog({ page, onClose, onDone }) {
       setMade(res);
       onDone(res);
     } catch (err) {
-      setFailed('That did not work. The board log says why.');
+      // The server's own reason when it gave one: a page that does not compile is
+      // something to fix in the page, and saying only that it failed sends you to a log.
+      setFailed(err && err.said ? err.said : 'That did not work. The board log says why.');
     } finally {
       setBusy(false);
     }

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Render } from '@puckeditor/core';
 import { puckConfig } from 'virtual:studio-catalog';
 import { Board } from './Board.jsx';
-import { useTier } from './awake.js';
-import { getPage, putPositions, putSections, putArrange, isReady, measurePage, onMeasure, ensurePoster, onPoster, renameFrame, deleteFrame, checkFrame, getStudio, onStudioChanged } from './api.js';
+import { SleeperContext, boardMoving, useSeen, useTier, whenStill } from './awake.js';
+import { getPage, putPositions, putSections, putArrange, isReady, measurePage, onMeasure, ensurePoster, onPoster, renameFrame, deleteFrame, checkFrame, getStudio, onStudioChanged, putWorking, serverBack, serverDown } from './api.js';
+import { keep, sameInputs } from './keep.js';
 import { ExportDialog, SectionExportDialog } from './ExportDialog.jsx';
 import { Setup } from './Setup.jsx';
 
@@ -94,6 +95,14 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     setReloads(was => ({ ...was, [id]: (was[id] || 0) + 1 }));
   }, []);
   const [note, setNote] = useState({});
+  // Frames whose waiting card has a button on it right now. The layer that picks elements
+  // inside a chosen frame lies over the whole frame, so while a frame is chosen its "Try
+  // again" and "Done, show it" could not be pressed; the board leaves that layer off a
+  // frame that has nothing to pick and something to press.
+  const [blocked, setBlocked] = useState(() => new Set());
+  const onBlocked = useCallback((id, on) => {
+    setBlocked(was => (was.has(id) === on ? was : (() => { const next = new Set(was); if (on) next.add(id); else next.delete(id); return next; })()));
+  }, []);
   const [exporting, setExporting] = useState(null);
   const [exportingSection, setExportingSection] = useState(null); // { section, kind }
   const saveTimer = useRef(null);
@@ -118,20 +127,27 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     say(page.id, 'name copied');
   }, [say]);
 
-  useEffect(() => { setStudio(initial); }, [initial]);
+  useEffect(() => { setStudio(was => keep(was, initial)); }, [initial]);
   // The server owns the section list; a drag shows its result at once and then saves it.
   useEffect(() => { setBands(initial?.sections || []); }, [initial]);
   useEffect(() => { if (studio?.sections) setBands(studio.sections); }, [studio?.sections]);
 
-  const reload = useCallback(() => getStudio().then(setStudio).catch(() => {}), []);
+  const reload = useCallback(() => getStudio().then(next => setStudio(was => keep(was, next))).catch(() => {}), []);
 
   // When the board last heard that something in the project changed. That is the one
   // reason a frame which fits its content measures itself again, so it is kept rather
   // than acted on: a measurement must never be the thing that starts the next one.
   const heard = useRef(0);
 
-  // A route added or removed anywhere lands on the board without a refresh.
-  useEffect(() => onStudioChanged(() => { heard.current = Date.now(); setEpoch(n => n + 1); reload(); }), [reload]);
+  // A route added or removed anywhere lands on the board without a refresh. The board
+  // around this one asks for the studio on the same signal and hands it down, so asking
+  // here as well was every change fetched twice.
+  useEffect(() => onStudioChanged(() => { heard.current = Date.now(); setEpoch(n => n + 1); }), []);
+  // What a frame reads when it stops running, to know whether the project changed while
+  // it ran. A ref rather than a prop, so a change in the project does not render every
+  // frame on the board just to hand each of them a new number.
+  const epochRef = useRef(epoch);
+  epochRef.current = epoch;
 
   const puckIds = (studio?.pages || []).filter(p => p.kind === 'puck').map(p => p.id);
 
@@ -144,14 +160,18 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
 
   // A project's dev server takes a few seconds, and its routes only exist on the board
   // once it has answered. Ask again until it has, then stop.
+  //
+  // A server that has failed to start is not going to start by being asked every two
+  // seconds, so once it has said so it is asked now and then, in case somebody fixed it.
   useEffect(() => {
     if (!studio?.live?.configured || studio.live.status === 'running') return;
+    const gaveUp = studio.live.status === 'failed' || studio.live.status === 'no-install' || studio.live.status === 'missing';
     const id = setInterval(() => {
       getStudio().then(next => {
-        setStudio(next);
+        setStudio(was => keep(was, next));
         if (next?.live?.status === 'running') clearInterval(id);
       }).catch(() => {});
-    }, 2000);
+    }, gaveUp ? 15000 : 2000);
     return () => clearInterval(id);
   }, [studio?.live?.configured, studio?.live?.status]);
 
@@ -325,13 +345,22 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     return () => { alive = false; off(); };
   }, [measuring, onResize]);
 
+  // Each page as the board draws it: the server's, with whatever has been changed here
+  // and not yet heard back. The same object as last time while neither has changed, so a
+  // frame whose page did not change is not drawn again (see `framed` below).
+  const pageCache = useRef(new Map());
   const pages = (studio?.pages || []).map(p => {
     const e = edits[p.id] || {};
-    return {
+    const inputs = [p, e.width, e.height, e.fit];
+    const had = pageCache.current.get(p.id);
+    if (had && sameInputs(had.inputs, inputs)) return had.value;
+    const value = {
       ...p,
       fit: typeof e.fit === 'boolean' ? e.fit : !!p.fit,
       frame: { width: e.width || p.frame.width, height: e.height || p.frame.height }
     };
+    pageCache.current.set(p.id, { inputs, value });
+    return value;
   });
 
   const byId = Object.fromEntries(pages.map(p => [p.id, p]));
@@ -340,6 +369,31 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
   // Frames the board is looking over right now, and what it found last time.
   const scanIds = new Set(studio?.checking || []);
   const checks = studio?.checks || {};
+  // Since when each of those has been so. The server says when it can (`workingSince`,
+  // `checkingSince`); when it does not, it is the moment this board first saw it, which
+  // is late by however long the board was closed but never wrong the other way.
+  const firstSeen = useRef({ working: new Map(), checking: new Map() });
+  const sinceFor = (kind, ids, told) => {
+    const seen = firstSeen.current[kind];
+    for (const id of [...seen.keys()]) if (!ids.has(id)) seen.delete(id);
+    const now = Date.now();
+    const out = {};
+    for (const id of ids) {
+      if (!seen.has(id)) seen.set(id, now);
+      out[id] = stampOf(told, id) || seen.get(id);
+    }
+    return out;
+  };
+  const workingSince = sinceFor('working', busyIds, studio?.workingSince);
+  const checkingSince = sinceFor('checking', scanIds, studio?.checkingSince);
+
+  // Somebody says the work on a frame is finished, because whoever was doing it never
+  // said so: the frame is taken off the list and the rest stay on it.
+  const workingNow = useRef([]);
+  workingNow.current = studio?.working || [];
+  const onDoneWorking = useCallback(id => {
+    putWorking(workingNow.current.filter(x => x !== id)).then(reload).catch(() => {});
+  }, [reload]);
 
   // When a check finishes, the board goes back to that frame and fits it in the window.
   const [afterCheck, setAfterCheck] = useState('');
@@ -454,7 +508,32 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
 
   const placed = layout(bands, byId, arrange);
 
-  const frames = placed.frames.map(({ page, section, x, y }) => ({
+  // Every frame as the board draws it, kept from last time while nothing it is drawn from
+  // has changed. The frame's own body is in here, so an unchanged frame hands the board
+  // the very element it had before and React does not even look inside it: choosing a
+  // frame, or the studio coming back with one page changed, draws that one frame.
+  const frameCache = useRef(new Map());
+  const frames = placed.frames.map(({ page, section, x, y }) => {
+    const inputs = [
+      page, section, x, y, measuring?.id === page.id, note[page.id], checks[page.id],
+      sideways[page.id], natural[page.id], reloads[page.id], epoch, busyIds.has(page.id),
+      scanIds.has(page.id), workingSince[page.id], checkingSince[page.id], docs[page.id],
+      blocked.has(page.id)
+    ];
+    const had = frameCache.current.get(page.id);
+    if (had && sameInputs(had.inputs, inputs)) return had.value;
+    const value = frameOf(page, section, x, y);
+    frameCache.current.set(page.id, { inputs, value });
+    return value;
+  });
+  // A frame that has gone is forgotten, so the cache is never bigger than the board.
+  if (frameCache.current.size > frames.length * 2 + 8) {
+    const ids = new Set(frames.map(f => f.id));
+    for (const id of [...frameCache.current.keys()]) if (!ids.has(id)) frameCache.current.delete(id);
+    for (const id of [...pageCache.current.keys()]) if (!ids.has(id)) pageCache.current.delete(id);
+  }
+
+  function frameOf(page, section, x, y) { return ({
     section,
     id: page.id,
     title: page.title,
@@ -493,6 +572,8 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
     stamp: `${page.changed || 0}:${epoch}`,
     // Drawn by an iframe, which is what can be run, and what can be a picture instead.
     running: !!page.url,
+    // Showing a card with a button on it, which has to be pressable even when chosen.
+    blocked: blocked.has(page.id),
     // Its page is the board's own, on this origin: it can be read in place.
     local: !!page.url && page.url.startsWith('/'),
     path: page.path || '',
@@ -511,15 +592,26 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
         width={page.frame.width}
         height={page.frame.height}
         working={busyIds.has(page.id)}
+        workingSince={workingSince[page.id] || 0}
         scanning={scanIds.has(page.id)}
+        scanningSince={checkingSince[page.id] || 0}
         reload={reloads[page.id] || 0}
-        epoch={epoch}
+        epochRef={epochRef}
         onNear={sawNear}
-      >
-        {docs[page.id] ? <Render config={puckConfig} data={docs[page.id].data} /> : null}
-      </Frame>
+        onDone={onDoneWorking}
+        onBlocked={onBlocked}
+        doc={docs[page.id] || null}
+      />
     )
-  }));
+  }); }
+
+  const onSelectFrame = useCallback(id => { setChosen(id); if (onSelect) onSelect(id); }, [onSelect]);
+  const onPosters = useCallback(ids => ids.forEach(id => ensurePoster(id, true).catch(() => {})), []);
+  const onCopy = useCallback((id, text) => {
+    ask({ type: 'copy', text });
+    try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (_) {}
+    say(id, 'copied for Claude');
+  }, [say]);
 
   return (
     <>
@@ -528,7 +620,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
         bands={placed.bands}
         arrange={arrange}
         onArrange={onArrange}
-        onPosters={ids => ids.forEach(id => ensurePoster(id, true).catch(() => {}))}
+        onPosters={onPosters}
         onDrop={onDrop}
         onAddSection={onAddSection}
         onRenameSection={onRenameSection}
@@ -539,18 +631,14 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
         onBezel={onBezel}
         onDevice={onDevice}
         onReload={onReload}
-        onSelect={id => { setChosen(id); if (onSelect) onSelect(id); }}
+        onSelect={onSelectFrame}
         onSection={onSection}
         onRename={onRename}
         onDelete={onDelete}
         onExportSection={(section, kind) => setExportingSection({ section, kind })}
         onCheck={onCheck}
         onSay={say}
-        onCopy={(id, text) => {
-          ask({ type: 'copy', text });
-          try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (_) {}
-          say(id, 'copied for Claude');
-        }}
+        onCopy={onCopy}
         focus={afterCheck || focus}
         storageKey={`pages:${studio?.root || ''}`}
         empty={
@@ -559,7 +647,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
           studio?.setup?.needed
             ? <Setup studio={studio} />
             : studio?.live?.configured && studio.live.status !== 'running'
-              ? `Starting the project's dev server (${studio.live.status})...`
+              ? <LiveStatus live={studio.live} />
               : 'No screens yet. Press "New frame", or point this board at a project with a live block in its .designbook file.'
         }
       />
@@ -665,23 +753,62 @@ function layout(bands, byId, arrange = 'across') {
 // internals, and on a board it reads as though the design itself is broken. So the board
 // asks whether the page is really being served, shows that it is coming until it is, and
 // keeps asking.
+//
+// Keeps asking for a while, not for ever. Every wait here ends: in the page, in a picture,
+// or in a card that says what went wrong and has a button to try again. A frame that
+// spins with no end is a frame nobody can tell from one that is about to arrive.
 
 const WAIT = [1500, 3000, 6000, 10000];
+// How many times a page is asked about before the frame stops and says so. With the waits
+// above that is a little over a minute, which is longer than any dev server takes to draw
+// a page it has never drawn before.
+const MOST_TRIES = 10;
+// A page that has been served but never says it has finished loading is shown as it is
+// after this long, rather than kept behind a loading line.
+const DRAWN_ANYWAY = 20000;
+// How many times a picture is asked for and not drawn before the frame says it cannot be.
+const MOST_PICTURE_FAILS = 4;
+// A picture that was queued and never came back counts as one that failed.
+const PICTURE_WAIT = 90000;
+// How long a frame may say it is being designed before the board offers to let it go: the
+// agent doing the work may have finished, or stopped, without saying so.
+const DONE_AFTER = 120000;
+// A check that has said nothing for this long is not shown as running any more.
+const CHECK_GIVES_UP = 60000;
+// How long after a page changed its running frame loads it again. Saving a page and the
+// part it uses is two changes a moment apart, and one reload should see both.
+const RELOAD_AFTER = 400;
 
-function Frame({ page, width, height, working, scanning, reload, epoch, onNear, children }) {
+const Frame = memo(function Frame({
+  page, width, height, working, workingSince, scanning, scanningSince, reload, epochRef, onNear, onDone, onBlocked, doc
+}) {
   const ref = useRef(null);
+  const sleeper = useContext(SleeperContext);
   const tier = useTier(page.id);
+  const seen = useSeen(page.id);
   const near = tier !== 'asleep';          // in view, or about to be
   const running = tier === 'live';         // the real page is running in it
   const [served, setServed] = useState(!page.url);  // the server says the page is there
   const [drawn, setDrawn] = useState(!page.url);    // the frame has finished loading it
   const [why, setWhy] = useState('');
   const [slow, setSlow] = useState(false);
+  // Asked as many times as it is worth asking, and still not served.
+  const [stuck, setStuck] = useState(false);
   const [again, setAgain] = useState(0);
   // Its picture: whether there is one, and a number that changes when there is a new one.
   const [pic, setPic] = useState(page.poster ? 'unknown' : 'no');
   const [picture, setPicture] = useState(0);
   const [retry, setRetry] = useState(0);
+  // Pictures asked for and not drawn, and what the server said about the last one.
+  const [picFails, setPicFails] = useState(0);
+  const [picWhy, setPicWhy] = useState('');
+  const picStuck = pic === 'no' && picFails >= MOST_PICTURE_FAILS;
+  // A running frame's page, loaded again after it changed. `shown` is the copy on screen;
+  // `incoming` is a fresh one loading behind it, which takes its place once it has loaded.
+  const [shown, setShown] = useState(1);
+  const [incoming, setIncoming] = useState(0);
+  // When the page on screen last finished loading, by whatever means.
+  const loadedAt = useRef(0);
 
   useEffect(() => {
     // The board is told once, the first time this frame is reached, so it knows which
@@ -693,43 +820,89 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
   // so, and a picture covers the gap.
   useEffect(() => { if (running && page.url) setDrawn(false); }, [running, page.url]);
 
+  const startOver = () => {
+    setIncoming(0);
+    setSlow(false);
+    setStuck(false);
+    setServed(!page.url);
+    setDrawn(!page.url);
+    setAgain(n => n + 1);
+  };
+
   // Asked to load the page again: throw away what is there and start over, the same as
   // the one button the waiting card offers.
   const asked = useRef(reload);
   useEffect(() => {
     if (reload === asked.current) return;
     asked.current = reload;
-    setSlow(false);
-    setServed(!page.url);
-    setDrawn(!page.url);
-    setAgain(n => n + 1);
+    startOver();
+    setPicFails(0);
   }, [reload, page.url]);
 
   // Asked while the frame is already loading it, not before. A page this dev server has
   // not drawn before can take most of a minute, and asking first and loading after made
   // every frame cost that twice. Only a running frame asks: a picture is drawn by the
   // server, which asks for itself.
+  //
+  // No answer at all is the board server being away, which the board says once for every
+  // frame; this one waits for it to come back without counting that as a try.
   useEffect(() => {
     if (!running || !page.url) return;
     let alive = true;
     let tries = 0;
     let timer;
     const look = async () => {
+      if (serverDown()) { await serverBack(); if (!alive) return; }
       let answer;
       try {
         answer = await isReady(page.id);
       } catch (_) {
-        answer = { ok: false, why: 'the board server is not answering' };
+        if (!alive) return;
+        if (serverDown()) { look(); return; }
+        answer = { ok: false, why: 'the board server answered with an error' };
       }
       if (!alive) return;
       if (answer.ok) return setServed(true);
       setWhy(answer.why || '');
       setSlow(tries >= 1);
+      if (tries >= MOST_TRIES) return setStuck(true);
       timer = setTimeout(look, WAIT[Math.min(tries++, WAIT.length - 1)]);
     };
     look();
     return () => { alive = false; clearTimeout(timer); };
   }, [running, page.id, page.url, again]);
+
+  // Served, and the page never says it has finished: shown as it is.
+  useEffect(() => {
+    if (!running || !served || drawn) return;
+    const timer = setTimeout(() => setDrawn(true), DRAWN_ANYWAY);
+    return () => clearTimeout(timer);
+  }, [running, served, drawn]);
+
+  // The page changed: the running frame loads it again for itself.
+  //
+  // Its own dev server is meant to do this, and mostly does, but not always: with a page
+  // and a part it uses saved a few seconds apart, the open page kept the old markup and
+  // the old styles about one time in four, while a page loaded fresh was always right.
+  // So the board does not leave it to that. A moment after the change, a fresh copy is
+  // loaded behind the one on screen and swapped in when it has loaded, so the frame never
+  // goes blank in between. If the page has already loaded itself again since the change,
+  // which is the dev server's own reload doing its job, it is left alone.
+  const changedAt = useRef(page.changed);
+  useEffect(() => {
+    if (page.changed === changedAt.current) return;
+    changedAt.current = page.changed;
+    if (!running || !page.url) return;
+    // `changed` is when the file was written, so a load after it is a load of the new
+    // page; the board hears of the change later than the dev server does, and timing it
+    // from then made every reload the dev server did itself happen twice.
+    const since = Number(page.changed) || Date.now();
+    const timer = setTimeout(() => {
+      if (loadedAt.current > since) return;
+      setIncoming(n => Math.max(n, shown) + 1);
+    }, RELOAD_AFTER);
+    return () => clearTimeout(timer);
+  }, [running, page.url, page.changed]);
 
   // When the work finishes, the frame loads again: what it is showing is now old.
   const wasWorking = useRef(working);
@@ -740,6 +913,7 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
       setAgain(n => n + 1);
       setPic('unknown');
       setPicture(n => n + 1);
+      setPicFails(0);
     }
     wasWorking.current = working;
   }, [working, page.url]);
@@ -758,7 +932,7 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
   // stayed open, which is KNOWN-ISSUES 7 from the other end.
   const drawnAt = useRef(page.poster);
   useEffect(() => {
-    if (page.poster && pic === 'no') { setPic('unknown'); setPicture(n => n + 1); }
+    if (page.poster && pic === 'no') { setPic('unknown'); setPicture(n => n + 1); setPicFails(0); }
     else if (page.poster && page.poster !== drawnAt.current) setPicture(n => n + 1);
     else if (!page.poster && pic !== 'no') setPic('no');
     drawnAt.current = page.poster;
@@ -766,37 +940,56 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
 
   // A frame that has no picture asks for one, and fetches it when it is drawn. The server
   // draws them one at a time, so the ones in front of you come first. A page that is not
-  // being served yet is asked about again in a few seconds.
+  // being served yet is asked about again in a few seconds, a few times, and then the
+  // frame says it could not be drawn and offers to try again.
+  //
+  // Not while the board is moving: a frame flown past on the way somewhere else would
+  // otherwise put itself in the queue ahead of the frames you stopped at.
   useEffect(() => {
-    if (!wantPicture || pic !== 'no') return;
+    if (!wantPicture || pic !== 'no' || picFails >= MOST_PICTURE_FAILS) return;
     let alive = true;
     let timer;
-    const later = () => { timer = setTimeout(() => alive && setRetry(n => n + 1), 8000); };
-    ensurePoster(page.id).then(answer => {
-      if (!alive) return;
-      // Already drawn; otherwise it is drawn in its turn and the socket says so.
-      if (answer && answer.ok) { setPic('unknown'); setPicture(n => n + 1); }
-      else if (!answer || (!answer.queued && !answer.ok)) later();
-    }).catch(() => { if (alive) later(); });
-    return () => { alive = false; clearTimeout(timer); };
-  }, [wantPicture, pic, page.id, retry]);
+    let off = () => {};
+    const failed = (wait, said) => {
+      if (said) setPicWhy(said);
+      timer = setTimeout(() => alive && setPicFails(n => n + 1), wait);
+    };
+    const askFor = () => {
+      ensurePoster(page.id).then(answer => {
+        if (!alive) return;
+        // Already drawn; otherwise it is drawn in its turn and the socket says so.
+        if (answer && answer.ok) { setPic('unknown'); setPicture(n => n + 1); }
+        else if (answer && answer.queued) failed(PICTURE_WAIT, '');
+        else failed(8000, answer && (answer.why || answer.error));
+      }).catch(() => {
+        if (!alive) return;
+        // The server being away is not this picture failing.
+        if (serverDown()) serverBack().then(() => alive && setRetry(n => n + 1));
+        else failed(8000, '');
+      });
+    };
+    if (boardMoving()) off = whenStill(() => { off(); off = () => {}; if (alive) askFor(); });
+    else askFor();
+    return () => { alive = false; clearTimeout(timer); off(); };
+  }, [wantPicture, pic, page.id, retry, picFails]);
 
   // The picture was drawn, or the page was not being served yet and it is asked for again.
   useEffect(() => onPoster(event => {
     if (event.id !== page.id) return;
     if (event.ok) { setPic('unknown'); setPicture(n => n + 1); }
-    else setTimeout(() => setRetry(n => n + 1), 8000);
+    else {
+      if (event.why || event.error) setPicWhy(event.why || event.error);
+      setTimeout(() => setPicFails(n => n + 1), 8000);
+    }
   }), [page.id]);
 
   // It was running, the project changed meanwhile, and now it stops: the picture it has
   // is of how it used to look, so it is drawn again.
-  const epochNow = useRef(epoch);
-  epochNow.current = epoch;
   useEffect(() => {
     if (!running || !page.url) return;
-    const was = epochNow.current;
+    const was = epochRef.current;
     return () => {
-      if (epochNow.current === was) return;
+      if (epochRef.current === was) return;
       ensurePoster(page.id, true).then(() => setPicture(n => n + 1)).catch(() => {});
     };
   }, [running, page.id, page.url]);
@@ -812,29 +1005,48 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
   const showLast = card && !working && !!page.lastLook && lastOk;
   // No picture at all, not even an old one: the page itself, running, until its picture
   // is drawn. A frame always shows the real work, never a stand-in for it. Only frames in
-  // view do this, and only until their picture lands.
+  // the window itself do this, and only until their picture lands or is given up on.
   const [previewed, setPreviewed] = useState(false);
-  const wantsPreview = card && !working && !running && !!page.url && !showLast && pic === 'no';
-  // Two at a time. Each one is the whole live app running in a frame, and a board of
-  // frames with no pictures yet started all of them at once and froze while they loaded.
-  // The rest wait their turn, and a turn ends when the picture lands.
-  const preview = usePreviewTurn(page.id, wantsPreview && near);
+  const wantsPreview = card && !working && !running && !!page.url && !showLast && pic === 'no' && !picStuck;
+  // Two at a time, nearest the middle of the window first, and none while the board
+  // moves. Each one is the whole live app running in a frame, and a board of frames with
+  // no pictures yet started all of them at once and froze while they loaded. The rest
+  // wait their turn, and a turn ends when the picture lands.
+  const preview = usePreviewTurn(page.id, wantsPreview && seen, sleeper);
+
+  // The card has a button on it: said to the board, so nothing is laid over it.
+  const pressable = card && (working || (!working && (running ? (slow || stuck) : picStuck)));
+  useEffect(() => {
+    if (!onBlocked) return;
+    onBlocked(page.id, pressable);
+    return () => onBlocked(page.id, false);
+  }, [pressable, page.id, onBlocked]);
 
   return (
     <div ref={ref} className="st-screen" data-frame={page.id} style={{ width, height }}>
       {!near ? <div className="st-frame-pending" /> : null}
+      {/* One list, so the copy loading behind keeps its place when the one in front of it
+          goes: an iframe that is moved in the document loads its page again. */}
       {running && page.url
-        ? <iframe
-            key={again}
-            src={page.url}
-            title={page.title}
-            loading="lazy"
-            // A frame showing its full content is as tall as its page, so there is
-            // nothing to scroll, and a scrollbar that comes and goes is a frame that
-            // jumps. One that is not has its own scrolling, once you are inside it.
-            scrolling={page.fit ? 'no' : undefined}
-            onLoad={() => setDrawn(true)}
-          />
+        ? [shown, incoming].filter(Boolean).map(gen => (
+            <iframe
+              key={`${again}:${gen}`}
+              className={gen === incoming ? 'st-incoming' : undefined}
+              src={page.url}
+              title={page.title}
+              loading="lazy"
+              tabIndex={gen === incoming ? -1 : undefined}
+              // A frame showing its full content is as tall as its page, so there is
+              // nothing to scroll, and a scrollbar that comes and goes is a frame that
+              // jumps. One that is not has its own scrolling, once you are inside it.
+              scrolling={page.fit ? 'no' : undefined}
+              onLoad={() => {
+                loadedAt.current = Date.now();
+                if (gen === incoming) { setShown(gen); setIncoming(0); }
+                else setDrawn(true);
+              }}
+            />
+          ))
         : null}
       {preview
         ? <iframe
@@ -846,7 +1058,7 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
             onLoad={() => setPreviewed(true)}
           />
         : null}
-      {near && !page.url ? children : null}
+      {near && !page.url && doc ? <Render config={puckConfig} data={doc.data} /> : null}
       {wantPicture && pic !== 'no'
         ? <img
             className={'st-poster' + (pictured ? ' is-ready' : '')}
@@ -868,25 +1080,37 @@ function Frame({ page, width, height, working, scanning, reload, epoch, onNear, 
             onError={() => setLastOk(false)}
           />
         : null}
-      {scanning ? <Scanning /> : null}
+      {scanning && near ? <Scanning since={scanningSince} /> : null}
       {card ? (
         <Coming
           over={showLast || (preview && previewed)}
           title={page.title}
           working={working}
+          since={workingSince}
+          onDone={onDone ? () => onDone(page.id) : null}
           picture={!running && !working}
           slow={!working && running && slow}
-          why={why}
-          onAgain={() => { setSlow(false); setServed(false); setDrawn(false); setAgain(n => n + 1); }}
+          stuck={!working && (running ? stuck : picStuck)}
+          why={running ? why : picWhy}
+          onAgain={() => {
+            startOver();
+            setPicFails(0);
+            setPicWhy('');
+            setRetry(n => n + 1);
+          }}
         />
       ) : null}
     </div>
   );
-}
+});
 
 // Whose turn it is to run its page as a stand-in. Shared by every frame on the board.
-const TURNS = { max: 2, running: new Set(), queue: [], wake: new Map() };
+const TURNS = { max: 2, running: new Set(), queue: [], wake: new Map(), rank: null };
 function nextTurns() {
+  // A stand-in started mid-gesture is a whole application loading while the hand is
+  // still moving. They wait until the board is still, and are handed out then.
+  if (boardMoving()) return;
+  if (TURNS.rank && TURNS.queue.length > 1) TURNS.queue.sort((a, b) => TURNS.rank(a) - TURNS.rank(b));
   while (TURNS.running.size < TURNS.max && TURNS.queue.length) {
     const id = TURNS.queue.shift();
     TURNS.running.add(id);
@@ -894,10 +1118,12 @@ function nextTurns() {
     if (wake) wake();
   }
 }
-function usePreviewTurn(id, want) {
+whenStill(nextTurns);
+function usePreviewTurn(id, want, sleeper) {
   const [mine, setMine] = useState(false);
   useEffect(() => {
     if (!want) return;
+    if (sleeper) TURNS.rank = sleeper.far;
     TURNS.wake.set(id, () => setMine(true));
     if (!TURNS.running.has(id) && !TURNS.queue.includes(id)) TURNS.queue.push(id);
     nextTurns();
@@ -907,28 +1133,66 @@ function usePreviewTurn(id, want) {
       if (TURNS.running.delete(id)) nextTurns();
       setMine(false);
     };
-  }, [id, want]);
+  }, [id, want, sleeper]);
   return want && mine;
 }
 
+// The time now, again every second while `on`: for the few cards that say how long
+// something has taken. Only they tick, so a board of frames does not.
+function useClock(on) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+  return now;
+}
+
+// How long, said short: 8s, 2m 05s, 1h 04m.
+const took = ms => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+};
+
+// When the server says something started, for one frame. It may say it per frame (an
+// object of ids) or once for the whole list; as a time, in seconds or milliseconds, or as
+// a date. Nothing usable is 0, and the board falls back to when it first saw it.
+function stampOf(told, id) {
+  const v = told && typeof told === 'object' && !Array.isArray(told) ? told[id] : told;
+  const t = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) && t > 0 ? t : 0;
+}
+
 // Being looked over: the design stays visible under a line sweeping down it, because
-// what is being checked is the thing you are looking at.
-function Scanning() {
+// what is being checked is the thing you are looking at. A check that has gone a minute
+// without an answer is not shown as running any more: whatever it is doing, a line
+// sweeping down a frame for ever says nothing.
+function Scanning({ since }) {
+  const now = useClock(true);
+  const long = since ? now - since : 0;
+  if (long > CHECK_GIVES_UP) return null;
   return (
     <div className="st-scan">
       <span className="st-scan-line" />
-      <span className="st-scan-word">Analysing</span>
+      <span className="st-scan-word">Analysing{long >= 2000 ? ` \u00b7 ${took(long)}` : ''}</span>
     </div>
   );
 }
 
 // The waiting state. It is the shape of the thing that is coming, in the board's own
 // colours, and it says what is happening in one line rather than showing a stack trace.
-function Coming({ title, working, picture, slow, why, onAgain, over }) {
+function Coming({ title, working, since, onDone, picture, slow, stuck, why, onAgain, over }) {
+  const now = useClock(working);
+  const long = working && since ? now - since : 0;
   // Over the real design, its last look or the page itself: nothing on top of it but a
   // thin line running along the top edge, so the work stays fully visible and it is still
   // plain that a newer version is on its way.
-  if (over && !slow) {
+  if (over && !slow && !stuck) {
     return (
       <div className="st-coming is-over" aria-label={`${title}: updating`}>
         <span className="st-updating" />
@@ -937,7 +1201,7 @@ function Coming({ title, working, picture, slow, why, onAgain, over }) {
   }
   // The page is on its way and there is nothing of it yet: the frame's own colour and the
   // same line, for the second or two before it paints.
-  if (!working && !slow) {
+  if (!working && !slow && !stuck) {
     return (
       <div className="st-coming is-quiet" aria-label={`${title}: ${picture ? 'drawing' : 'rendering'}`}>
         <span className="st-updating" />
@@ -945,21 +1209,50 @@ function Coming({ title, working, picture, slow, why, onAgain, over }) {
     );
   }
   return (
-    <div className={'st-coming' + (working ? ' is-working' : '')}>
+    <div className={'st-coming' + (working ? ' is-working' : '') + (stuck ? ' is-stuck' : '')}>
       <div className="st-coming-inner">
         <b>{title}</b>
-        <div className="st-progress"><span /></div>
+        {stuck ? null : <div className="st-progress"><span /></div>}
         <p>
           {working
-            ? 'Being designed...'
-            : picture
-              ? 'Drawing a picture...'
-              : slow
-                ? (why ? `Still waiting: ${why}.` : 'Still waiting for the dev server.')
-                : 'Rendering...'}
+            ? `Being designed${long >= 1000 ? `, ${took(long)}` : '...'}`
+            : stuck
+              ? picture
+                ? (why ? `Could not draw a picture: ${why}.` : 'Could not draw a picture of this page.')
+                : (why ? `Gave up waiting: ${why}.` : 'Gave up waiting for the dev server.')
+              : picture
+                ? 'Drawing a picture...'
+                : slow
+                  ? (why ? `Still waiting: ${why}.` : 'Still waiting for the dev server.')
+                  : 'Rendering...'}
         </p>
-        {!working && slow ? <button className="st-btn" onClick={onAgain}>Try again</button> : null}
+        {/* Whoever was designing it may have finished, or stopped, without taking it off
+            the list. After two minutes that is likelier than not, so the way out is
+            offered: the frame is let go and shows what is there now. */}
+        {working && onDone && long >= DONE_AFTER
+          ? <button className="st-btn" onClick={onDone} title="Take this frame off the list of frames being designed, and show it as it is">Done, show it</button>
+          : null}
+        {!working && (slow || stuck) ? <button className="st-btn" onClick={onAgain}>Try again</button> : null}
       </div>
     </div>
+  );
+}
+
+// What the empty board says while the project's own dev server is not up: starting, or
+// failed and why, so a board that will never fill is not a board that looks about to.
+function LiveStatus({ live }) {
+  const failed = live.status === 'failed' || live.status === 'no-install' || live.status === 'missing';
+  if (!failed) return `Starting the project's dev server (${live.status})...`;
+  const told = live.why || live.reason || live.error || live.message || '';
+  const why = told || (live.status === 'no-install'
+    ? 'The project has no node_modules. Run its install, then reload the board.'
+    : live.status === 'missing'
+      ? 'The folder its live block points at does not exist.'
+      : 'It stopped without printing an address to show. Its output is in the Design Book log.');
+  return (
+    <span className="st-live-failed">
+      <b>The project's dev server did not start ({live.status}).</b>
+      <span>{why}</span>
+    </span>
   );
 }

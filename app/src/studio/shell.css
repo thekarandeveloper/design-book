@@ -685,13 +685,19 @@ html, body, #root { height: 100%; margin: 0; }
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 35%;
   border-radius: 3px;
   background: var(--st-accent);
   animation: st-updating 1.4s cubic-bezier(.65, 0, .35, 1) infinite;
 }
-@keyframes st-updating { from { left: -35%; } to { left: 100%; } }
+/* Moved by transform rather than by `left`: an animated `left` is a layout on every
+   frame, for every card that is waiting, for as long as it waits. */
+@keyframes st-updating { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
 /* The page itself, standing in until its picture is drawn: looked at, never used. */
+.st-screen > iframe.st-incoming {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; pointer-events: none;
+}
 .st-screen > iframe.st-preview {
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none;
 }
@@ -2312,6 +2318,7 @@ html, body, #root { height: 100%; margin: 0; }
     color-mix(in srgb, var(--st-accent) 22%, transparent),
     color-mix(in srgb, var(--st-accent) 55%, transparent)
   );
+  top: 0;
   border-bottom: 2px solid var(--st-accent);
   animation: st-sweep 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
@@ -2328,9 +2335,11 @@ html, body, #root { height: 100%; margin: 0; }
   font: 500 12px/1 -apple-system, system-ui, sans-serif;
   letter-spacing: 0.4px;
 }
+/* The line is a quarter of the frame tall, so its own height is the unit: from one of
+   itself above the top to four of itself down, which is the bottom edge. */
 @keyframes st-sweep {
-  0% { top: -25%; }
-  100% { top: 100%; }
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(400%); }
 }
 
 /* What the last check found. */
@@ -2763,18 +2772,11 @@ html, body, #root { height: 100%; margin: 0; }
   margin-left: auto; border: 0; background: transparent; color: var(--st-muted);
   font-size: 15px; line-height: 1; cursor: pointer; padding: 0 2px;
 }
-  display: grid; place-items: center; min-height: 64px;
-  background: var(--st-sunk, rgba(255, 255, 255, 0.04));
-  border-radius: 8px; overflow: hidden;
-}
 .st-el-source {
   text-align: left; border: 0; background: transparent; cursor: pointer;
   font-size: 11px; color: var(--st-muted); padding: 0;
 }
 .st-el-source em { font-style: normal; color: var(--st-dim); margin-left: 6px; }
-  display: grid; grid-template-columns: auto 1fr; gap: 2px 10px;
-  margin: 0; font-size: 11px;
-}
 .st-el-note {
   width: 100%; resize: vertical; font: inherit; font-size: 11px;
   padding: 6px 8px; border-radius: 8px;
@@ -2868,3 +2870,59 @@ html, body, #root { height: 100%; margin: 0; }
   cursor: pointer;
 }
 .st-history-mode input { accent-color: var(--st-accent); margin: 0; }
+
+/* ── while the board moves ────────────────────────────────────────────────
+ * Set on the board for the length of a pan or a zoom and taken off as it comes to rest
+ * (Board.jsx). The world is promoted to its own layer only for that long: kept promoted
+ * it would stay rastered at the zoom it was promoted at, and text would be blurred after
+ * every zoom. Nothing under the moving layer takes the pointer, so a frame sliding under
+ * a still cursor does not restyle itself for a hover nobody meant; the animations on
+ * waiting cards hold still; nothing transitions, so a label never trails its frame. */
+.st-board.is-moving .st-world { will-change: transform; }
+.st-board.is-moving .st-labels-move { will-change: transform; }
+.st-board.is-moving .st-world,
+.st-board.is-moving .st-labels-move,
+.st-board.is-moving .st-labels-move * { pointer-events: none !important; }
+.st-board.is-moving .st-updating::after,
+.st-board.is-moving .st-progress span,
+.st-board.is-moving .st-scan-line { animation-play-state: paused; }
+.st-board.is-moving .st-labels *,
+.st-board.is-moving .st-world .st-frame,
+.st-board.is-moving .st-world .st-section { transition: none !important; }
+.st-board.is-moving .st-band-bar:hover { box-shadow: none; }
+
+/* The labels' own layer, which a pan slides as a whole. Inside the clipped layer, so the
+   edge of the window stays where it is while what is in it moves. */
+.st-labels-move { position: absolute; inset: 0; }
+
+/* A frame's surface is a box of its own size whatever is inside it, so a card that
+   changes a line of text, or a page that grows inside its iframe, is laid out and
+   painted inside that box and nothing around it is looked at again. */
+.st-screen { contain: strict; }
+
+/* A wait that has ended without the thing arriving: still, and saying why. */
+.st-coming.is-stuck { background: var(--st-panel); }
+.st-coming.is-stuck .st-coming-inner p { color: var(--st-ink); }
+
+/* The project's dev server did not start: the reason, under the headline. */
+.st-live-failed { display: grid; gap: 6px; }
+.st-live-failed b { color: var(--st-ink); font-weight: 600; }
+
+/* The board server is not answering: one line for the whole board, over the work. */
+.st-away {
+  position: fixed;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--st-line);
+  background: var(--st-panel);
+  color: var(--st-ink);
+  font-size: 12px;
+  box-shadow: 0 10px 30px var(--st-shade);
+}
