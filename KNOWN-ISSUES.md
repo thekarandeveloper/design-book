@@ -289,6 +289,23 @@ in `07-Dev-Kit`, while redrawing all 57 of its screens. Item 9 written 2026-11-2
 while making the history optional. Items 10 and 11 written 2026-12-24 from the captured
 faults below.
 
+## 12. The board server did not start at all
+
+**Fixed on 2026-12-24.** `studio-plugin.js` imported a CommonJS file, and Vite bundles its config
+with everything it imports, where a `require` of a Node module cannot run. Every piece passed its
+own test. `tools/kittest.mjs` now starts a real server first and fails if it does not come up.
+
+## 13. The check called every word in a chart unreadable
+
+**Fixed on 2026-12-24.** Words in an SVG are painted by `fill`. The check read `color`, and could
+not hide the words while it photographed what was behind them, so each was measured against
+itself. Their size was also taken as written and not as scaled. Held by `tools/kittest.mjs`.
+
+## 14. A page just written was reported as missing
+
+**Fixed on 2026-12-24.** The compiler answers 404 until it has noticed a new file. A page whose
+file exists is now asked for again, for up to five seconds, before it is called missing.
+
 ## Captured
 
 Written here by `note.sh` from whatever repo the board was being used in, so a fault is

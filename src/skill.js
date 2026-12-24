@@ -61,6 +61,13 @@ function ensureSkill({ force = false } = {}) {
   const stampFile = path.join(dir, '.installed-by-design-book');
   const there = read(to);
 
+  // What the skill sends a reader to, for the part only some jobs need. Always ours.
+  for (const name of fs.readdirSync(path.dirname(from)).filter(f => f.endsWith('.md') && f !== 'SKILL.md')) {
+    const text = read(path.join(path.dirname(from), name));
+    if (read(path.join(dir, name)) === text) continue;
+    try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), text); } catch (_) {}
+  }
+
   if (there === ours) return;                       // already current
 
   const write = () => {
@@ -75,6 +82,15 @@ function ensureSkill({ force = false } = {}) {
   // Is what is there the last thing we wrote?
   const stamp = read(stampFile).trim();
   if (force || (stamp && stamp === digest(there))) return write();
+
+  // An older one of ours whose stamp was lost, copied in by hand or by another tool. Every
+  // line of it is in the last one we shipped, so it holds nothing anybody wrote. It was being
+  // taken for somebody's own, and every agent went on reading rules that were out of date.
+  const last = new Set(read(path.join(dir, 'SKILL.design-book.md')).split('\n'));
+  if (last.size > 1 && there.split('\n').every(l => last.has(l))) {
+    try { fs.writeFileSync(path.join(dir, 'SKILL.previous.md'), there); } catch (_) { return; }
+    return write();
+  }
 
   // Somebody has made it their own. Leave it, and put ours beside it.
   const beside = path.join(dir, 'SKILL.design-book.md');

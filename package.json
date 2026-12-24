@@ -2,7 +2,7 @@
   "name": "design-book",
   "displayName": "Design Book",
   "description": "Your project's screens on one canvas in VS Code: real pages, live, from the repo you are already in.",
-  "version": "0.76.0",
+  "version": "0.77.0",
   "publisher": "rachnalabs",
   "license": "MIT",
   "icon": "media/icon.png",

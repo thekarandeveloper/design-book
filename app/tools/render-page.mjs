@@ -80,6 +80,14 @@ if (!await astro.start()) {
 // the page. Drawing straight from Astro would be a page with the kit's fallback colours, and
 // every screen would come out in the wrong palette.
 const serve = http.createServer(async (req, res) => {
+  // The project's own faces, which its styles name by where they are on this disk.
+  const face = /^\/@fs(\/.+\.(woff2?|ttf|otf))$/i.exec(decodeURIComponent(req.url.replace(/\?.*$/, '')));
+  if (face) {
+    return fs.readFile(face[1], (err, bytes) => {
+      res.writeHead(err ? 404 : 200, { 'Content-Type': `font/${face[2].toLowerCase()}` });
+      res.end(err ? '' : bytes);
+    });
+  }
   const made = await astro.page(req.url.replace(/\?.*$/, ''));
   res.writeHead(made.status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(made.html);

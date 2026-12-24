@@ -260,7 +260,7 @@ class Sidebar {
       }
       case 'tab': {
         if (!canvas) return;
-        const route = ['pages', 'system', 'moodboard'].includes(msg.view) ? msg.view : 'pages';
+        const route = ['pages', 'system', 'targets', 'moodboard'].includes(msg.view) ? msg.view : 'pages';
         // Only an open board follows: switching the sidebar's view is looking, and should
         // not open a tab nobody asked for.
         if (state.panels.has(canvas.id)) postToPanel(canvas, { type: 'route', route: '/' + route });

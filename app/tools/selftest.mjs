@@ -38,7 +38,7 @@ process.on('exit', clean);
 console.log('\nThe kit');
 const { parse } = await import('@astrojs/compiler');
 let components = 0;
-for (const folder of ['base', 'ios', 'android']) {
+for (const folder of ['base', 'web', 'ios', 'android', 'social']) {
   const dir = path.join(appDir, 'astro-kit', folder);
   for (const name of fs.readdirSync(dir).filter(f => f.endsWith('.astro'))) {
     components++;
@@ -53,7 +53,7 @@ ok(`${components} components compile`, components > 20);
 // Every value a component uses has to be a variable with a fallback, or a project without a
 // design system gets a page of missing colours.
 let bareHex = [];
-for (const folder of ['base', 'ios', 'android']) {
+for (const folder of ['base', 'web', 'ios', 'android', 'social']) {
   const dir = path.join(appDir, 'astro-kit', folder);
   for (const name of fs.readdirSync(dir).filter(f => f.endsWith('.astro'))) {
     const text = fs.readFileSync(path.join(dir, name), 'utf8');

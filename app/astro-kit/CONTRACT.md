@@ -66,6 +66,14 @@ and nothing else decides it.
 - `base/` the document and the pieces every platform shares.
 - `ios/` what iOS draws itself, at the sizes iOS draws them.
 - `android/` the same for Material.
+- `web/` the sections of a website (`Web...`) and the panels of a web app (`App...`). They
+  rearrange themselves by width, so one page works at 1440 and at 390.
+- `social/` a post at the size it is published.
+- `recipes.json` whole pages, as lists of the above.
+
+The list an agent reads (`GET /__api/kit`) is made from the files: the comment at the top is the
+description, up to the first empty line, and `interface Props` is the signature. A component
+without both cannot be used by anybody who has not opened it. `node tools/kittest.mjs` holds this.
 
 `index.ts` re-exports nothing: pages import a component by path, which is what Astro does best.
 

@@ -543,7 +543,9 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
       p => base(p) === asked,
       p => p.source === 'canvas' && base(p).replace(/\.[^.]+$/, '') === asked,
       p => p.title === asked,
-      p => String(p.title || '').toLowerCase() === lower
+      p => String(p.title || '').toLowerCase() === lower,
+      // The number a file is given is not part of what somebody called it.
+      p => String(p.title || '').toLowerCase().replace(/^\d+[\s.-]+/, '') === lower
     ];
     for (const test of tests) {
       const hit = pages.find(test);
@@ -2556,7 +2558,9 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
                 url,
                 width: found.frame.width,
                 height: found.frame.height,
-                dir: exportsDir(),
+                // `look` is an agent checking its own work: into the cache, which empties itself,
+                // and not onto somebody's Desktop once for every time it looked.
+                dir: asked.look ? path.join(cacheRoot(studioRoot), 'shots') : exportsDir(),
                 name: slug(found.title),
                 format: asked.format,
                 scale: asked.scale,

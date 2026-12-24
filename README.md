@@ -58,8 +58,8 @@ select it; a bar appears along the bottom with what you can do to it. Double-cli
 Press `+`. Pick a size something actually ships at (a phone, a desktop, an Instagram story,
 A4) or type one. The frame lands next to whatever you had selected.
 
-In a web project it is an Astro page in `.designbook/pages/`, so it can import your own
-components and styles. Elsewhere it is plain HTML. Either way it declares its own size, so
+It is an Astro page in `.designbook/pages/`, and in a web project it can import your own
+components and styles. It declares its own size, so
 a story designed at 1080 x 1920 stays 1080 x 1920.
 
 ### 4. Design it with Claude
@@ -70,11 +70,18 @@ behind it. Paste it to Claude and ask for the change.
 
 Claude edits the file. The frame redraws as it saves. You never reload.
 
-Two pages are the law for anything designed here, and the skill holds Claude to them:
+Three pages are the law for anything designed here, and the skill holds Claude to them:
 
+- **Targets** is what the work is for: get sign ups, sell, get work done and so on, what
+  matters most in order (cost to build, conversion, easy to use, speed, access, finish), and how
+  far to go with motion, density, new ideas and voice. Start from a preset, and give a section
+  its own if it differs. What agents are told is written beside it as you press, and the check
+  looks for it.
 - **Design system** is every colour the project declares, read out of its own stylesheet,
   and every face it loads. Click a colour to change it and the value is written back to the
-  line that declared it. Right-click to copy its name, its `var(...)`, or its value.
+  line that declared it. Right-click to copy its name, its `var(...)`, or its value. At the top
+  is what each colour is *for*, which is how the premade parts are painted. Correct one there if
+  the project was read wrongly.
 - **Moodboard** is `.designbook/refs/`: drop in screenshots, videos, a link. Click one to
   copy its file name, which is how you point at it in a prompt. Right-click for copy or
   delete. The one line of note under a tile is a decision to follow, not a mood.
@@ -88,20 +95,24 @@ else, so a screen written for a phone can be looked at on a MacBook and back aga
 
 ### 6. History
 
-Every change the board makes is committed to the branch you are already on, a few seconds
-after you stop, and pushed to that branch's remote. Only the board's own files, named
-explicitly. Nothing is fetched or merged, and a push is never forced: one the remote refuses
-is skipped and tried again with the next commit. Whatever you have staged elsewhere stays
-staged. **Push History** (`designbook.pushHistory`) off keeps the commits local.
+Four ways, chosen in the board menu under **History**, or for every board with the
+`designbook.history` setting. A board can be stricter than the setting and never looser.
 
-Three things it will not do. It never pushes a commit it did not make: while your own commits
-are unpushed on the branch, the board commits and waits. It never brings itself onto a branch
-that is not the default one and does not carry the board yet. And opening a board commits
-nothing; only a change does. Both settings can be set per folder, and changing one restarts
-the board.
+| | |
+|---|---|
+| Commit and push | Every change goes to your branch and its remote |
+| Commit only | Every change is committed and stays on this machine |
+| No history | Nothing is committed, files are saved to disk |
+| Private | Nothing is committed, and git does not see the board at all |
 
-**History**, in the board menu, is that list. Going back writes the old files over the
-current ones and commits on top, so nothing is reset and everything since is still there.
+Private is for working in a repo that is not yours to add files to: the board is listed in
+`.git/info/exclude`, which is yours alone and never committed. Files that were already
+committed still show their changes, and the menu says how many.
+
+When it does commit, only the board's own files are in it, and whatever you have staged stays
+staged. A push is never forced, never carries a commit of yours, and a branch that does not have
+the board is left alone. Going back writes the old files over the current ones and commits on
+top, so everything since is still there.
 
 ### 7. Export
 
@@ -170,6 +181,11 @@ B=localhost:$(cat .designbook/.port)/__api
 curl -s $B/studio          # every frame: its file, its size, what it is
 curl -s $B/palette         # the colours, fonts and spacing the project really uses
 curl -s $B/history         # the board's own commits
+
+curl -s "$B/kit?kind=web"  # finished parts with their props: web, ios, android, social
+curl -s $B/compose -d '{"recipe":"landing","title":"Home"}'     # a whole page, in this project's look
+curl -s $B/compose -d '{"group":"hero","pages":[{...},{...}]}'  # versions, side by side
+curl -s $B/targets         # what the work is for, and every option
 
 curl -s -X POST $B/frame/new     -d '{"title":"Story","width":1080,"height":1920}'
 curl -s -X POST $B/frames/rename -d '{"frames":[{"page":"exp:03-story","title":"Story"}]}'
