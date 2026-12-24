@@ -8,7 +8,7 @@
 const state = {
   log: null,
   extensionPath: '',
-  servers: new Map(),      // canvas root -> { proc, port, starting }
+  servers: new Map(),      // board file -> { proc, port, starting (a promise), adopted, env }
   panels: new Map(),       // canvas root -> WebviewPanel
   pendingRoute: new Map(), // canvas root -> the view to land on when it opens
   // Set in activate(). The board is in an iframe and cannot call a command itself.

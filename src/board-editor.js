@@ -12,7 +12,7 @@ const {
   canvasForBoard, ensureBoardDoc, ensureBoardFile, ensureResources,
   forgetBoards, isFile, legacyBoardPath, migrateBoardFile
 } = require('./boards');
-const { ensureServer, releaseServer } = require('./server');
+const { ensureServer, releaseServer, stopServer, onServerGone, forgive } = require('./server');
 const { ensureClaudeContext, askClaude } = require('./claude');
 const { copyImage } = require('./clipboard');
 
@@ -69,6 +69,20 @@ class BoardEditor {
   // Nothing here edits the file as text. The board writes itself through the board
   // server, so VS Code never has a dirty buffer to reconcile with what is on disk.
   async resolveCustomEditor(document, panel) {
+    // First, so that whatever goes wrong below can still put a page with a working button
+    // in the tab. A tab whose setup threw was left on VS Code's own blank loading state.
+    panel.webview.options = { enableScripts: true, localResourceRoots: [] };
+    try {
+      await this.resolve(document, panel);
+    } catch (err) {
+      log(`[design book] the board could not open: ${err && err.stack || err}`);
+      panel.webview.onDidReceiveMessage(msg => { if (msg && msg.type === 'log') state.log && state.log.show(); });
+      setHtml(panel, failedHtml(path.basename(document.uri.fsPath),
+        `It could not be opened: ${err && err.message}. Close the tab and open the file again.`, { restart: false }));
+    }
+  }
+
+  async resolve(document, panel) {
     // A board from before this was called Design Book. Its file is renamed, and the
     // renamed file is opened instead: renaming under an open tab would leave that tab
     // pointing at nothing, so this one closes as the new one opens.
@@ -87,35 +101,97 @@ class BoardEditor {
     ensureBoardDoc(canvas);
     // Written before anything else is tried, and written every time a board is opened,
     // so the repo this board sits in always tells an agent how to work on it, even if
-    // nothing else here starts.
-    ensureClaudeContext(canvas);
+    // nothing else here starts. Nor does it stop the board when it cannot be written: a
+    // repo whose CLAUDE.md is read only still gets its board.
+    try { ensureClaudeContext(canvas); } catch (err) { log(`[design book] CLAUDE.md: ${err.message}`); }
 
     panels.set(canvas.id, panel);
     panel.onDidDispose(() => {
       if (panels.get(canvas.id) === panel) panels.delete(canvas.id);
       releaseServer(canvas.id);
     });
-    panel.webview.options = { enableScripts: true, localResourceRoots: [] };
     wirePanel(panel, canvas);
-    panel.webview.html = startingHtml(canvas.name);
-
-    const port = await ensureServer(canvas);
-    if (!port) {
-      panel.webview.html = failedHtml(canvas.name);
-      state.log && state.log.show();
-      return;
-    }
-    hideChrome(canvas);
 
     const route = pendingRoute.get(canvas.id) || 'pages';
     pendingRoute.delete(canvas.id);
-    // The theme rides in the address so the board is never the wrong colour for a
-    // moment on the way in.
-    panel.webview.html = frameHtml(`http://localhost:${port}/?theme=${editorTheme()}#/${route}`, port);
+    const port = await connect(panel, canvas, route);
+    if (!port) return;
+    hideChrome(canvas);
     forgetBoards();
     tree.refresh();
   }
 }
+
+// ── keeping a tab on a live server ────────────────────────────────────────
+
+const connecting = new WeakMap(); // panel -> which connect is the latest
+const shownPort = new WeakMap();  // panel -> the port its board is loaded from
+
+function setHtml(panel, html) {
+  try { panel.webview.html = html; } catch (_) {}   // the tab closed meanwhile
+}
+
+// A tab pointed at its board's server, from whatever it shows now. Used on the way in,
+// after the server stopped under an open tab, and by Restart. Each call supersedes the one
+// before, so a slow start that finishes late cannot paint over a newer one, and a tab
+// closed meanwhile is left alone.
+async function connect(panel, canvas, route) {
+  const seq = (connecting.get(panel) || 0) + 1;
+  connecting.set(panel, seq);
+  const current = () => connecting.get(panel) === seq && panels.get(canvas.id) === panel;
+  shownPort.delete(panel);
+  setHtml(panel, startingHtml(canvas.name));
+
+  const port = await ensureServer(canvas, {
+    progress: text => {
+      if (!current()) return;
+      try { panel.webview.postMessage({ type: 'progress', text }); } catch (_) {}
+    }
+  });
+  if (!current()) return 0;
+  if (!port) {
+    setHtml(panel, failedHtml(canvas.name));
+    state.log && state.log.show(true);
+    return 0;
+  }
+  shownPort.set(panel, port);
+  // The theme rides in the address so the board is never the wrong colour for a moment
+  // on the way in.
+  setHtml(panel, frameHtml(`http://localhost:${port}/?theme=${editorTheme()}#/${route || 'pages'}`, port));
+  return port;
+}
+
+// Restart, asked for by hand: the server stopped and started again, and the tab moved to
+// wherever the new one answers. Stopping it alone used to leave an open tab on an iframe
+// whose server was gone, with nothing to say so.
+async function restartBoard(canvas) {
+  if (!canvas) return 0;
+  forgive(canvas.id);
+  stopServer(canvas.id);
+  const panel = panels.get(canvas.id);
+  const port = panel ? await connect(panel, canvas, 'pages') : await ensureServer(canvas);
+  tree.refresh();
+  return port;
+}
+
+// The server stopped by itself while its board was up. The tab would otherwise sit on a
+// dead iframe forever, because the watch in the page only covers the first load. So it is
+// started again once, and the tab follows it to its new port. A server that keeps
+// stopping is not chased: after three times in a minute the tab says so and offers
+// Restart.
+onServerGone((canvas, recent) => {
+  const panel = panels.get(canvas.id);
+  if (!panel) { tree.refresh(); return; }
+  if (recent >= 3) {
+    log(`[design book] the server for ${canvas.name} stopped ${recent} times in a minute; not starting it again`);
+    setHtml(panel, failedHtml(canvas.name,
+      'The board server stopped three times in a minute, so it was not started again. The log says why.'));
+    return;
+  }
+  log(`[design book] the server for ${canvas.name} stopped; starting it again`);
+  vscode.window.setStatusBarMessage(`Design: the board server for ${canvas.name} stopped, starting it again.`, 5000);
+  connect(panel, canvas, 'pages').then(port => { if (port) tree.refresh(); });
+});
 
 function wirePanel(panel, canvas) {
   // The sidebar follows the board in front.
@@ -127,6 +203,19 @@ function wirePanel(panel, canvas) {
     // view is up, that it has loaded.
     state.hooks.fromBoard(canvas, msg);
     if (msg.type === 'log') state.log && state.log.show();
+    // The Restart button on a page that says the server did not start.
+    if (msg.type === 'restart') restartBoard(canvas);
+    // The board went quiet, or Reload was pressed. The page reloads its iframe either way;
+    // this makes sure there is a server behind it, and moves the tab if it is now on
+    // another port. Ignored while a connect is already under way.
+    if (msg.type === 'reconnect' && shownPort.has(panel)) {
+      const was = shownPort.get(panel);
+      ensureServer(canvas).then(port => {
+        if (panels.get(canvas.id) !== panel || shownPort.get(panel) !== was) return;
+        if (!port) setHtml(panel, failedHtml(canvas.name));
+        else if (port !== was) connect(panel, canvas, 'pages');
+      });
+    }
     if (msg.type === 'changed') tree.refresh();
     // The setup pass has finished, so the repo has a board file now. The panel that ran
     // it goes, and the board comes back as what it is from here on: a file you opened.
@@ -268,28 +357,52 @@ async function openSetup(folder) {
     releaseServer(canvas.id);
   });
   wirePanel(panel, canvas);
-  panel.webview.html = startingHtml(canvas.name);
 
-  const port = await ensureServer(canvas);
-  if (!port) {
-    panel.webview.html = failedHtml(canvas.name);
-    state.log && state.log.show();
-    return;
-  }
-  panel.webview.html = frameHtml(`http://localhost:${port}/?theme=${editorTheme()}#/pages`, port);
+  const port = await connect(panel, canvas, 'pages');
+  if (!port) return;
   log(`[design book] ${folder} has no board yet: Setup is on the board`);
 }
 
-const shellHtml = body => `<!doctype html>
+const esc = text => String(text).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+const shellHtml = (body, script = '') => `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   html, body { margin: 0; height: 100%; background: #141618; }
-  div { padding: 44px; color: #8b9299; font: 13px/1.7 -apple-system, system-ui, sans-serif; }
+  .page { padding: 44px; color: #8b9299; font: 13px/1.7 -apple-system, system-ui, sans-serif; }
   b { color: #e6e8ea; font-weight: 600; }
-</style></head><body><div>${body}</div></body></html>`;
+  #line { display: block; margin-top: 6px; max-width: 720px; color: #5d646b; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+  button { margin: 14px 8px 0 0; padding: 6px 12px; border: 1px solid #2a2e33; border-radius: 6px; background: #22262a; color: #e6e8ea; font: inherit; cursor: pointer; }
+  button.go { background: #2f6fed; border-color: #2f6fed; color: #fff; }
+</style></head><body><div class="page">${body}</div>${script ? `<script>${script}</script>` : ''}</body></html>`;
 
-const startingHtml = name => shellHtml(`<b>${name}</b><br>Starting the board server...`);
-const failedHtml = name =>
-  shellHtml(`<b>${name}</b><br>The board server did not start. The log says why.`);
+// While the server starts: how long it has been, and the last thing it printed, so a slow
+// start reads as a slow start and not as a tab that is stuck.
+const startingHtml = name => shellHtml(
+  `<b>${esc(name)}</b><br>Starting the board server... <span id="secs"></span><span id="line"></span>`,
+  `const began = Date.now();
+  const secs = document.getElementById('secs');
+  const line = document.getElementById('line');
+  setInterval(() => {
+    const s = Math.round((Date.now() - began) / 1000);
+    if (s >= 2) secs.textContent = s + 's';
+  }, 1000);
+  window.addEventListener('message', ev => {
+    const m = ev.data;
+    if (m && m.type === 'progress' && typeof m.text === 'string') line.textContent = m.text;
+  });`
+);
+
+const failedHtml = (name, why = 'The board server did not start. The log says why.', { restart = true } = {}) => shellHtml(
+  `<b>${esc(name)}</b><br>${esc(why)}<br>
+  ${restart ? '<button class="go" id="restart">Restart the board server</button>' : ''}<button id="showLog">Show the server log</button>`,
+  `const vscode = acquireVsCodeApi();
+  const again = document.getElementById('restart');
+  if (again) again.addEventListener('click', () => {
+    again.disabled = true;
+    vscode.postMessage({ type: 'restart' });
+  });
+  document.getElementById('showLog').addEventListener('click', () => vscode.postMessage({ type: 'log' }));`
+);
 
 function postToPanel(canvas, message) {
   const panel = canvas && panels.get(canvas.id);
@@ -331,12 +444,16 @@ function frameHtml(url, port) {
     fail.style.display = 'none';
     heard = false;
     frame.src = ${JSON.stringify(url)};
+    // And the extension makes sure a server is behind it, moving the tab if it is now on
+    // another port.
+    vscode.postMessage({ type: 'reconnect' });
     watch();
   });
 
   // The board says something the moment it is up. A tab that hears nothing was left as a
   // bare panel when the server restarted under it or the page never loaded, so after a
-  // while it says so and offers the one thing that fixes it.
+  // while it says so, offers the one thing that fixes it, and has the extension check the
+  // server. A server that stops later is the extension's to notice: it sees the exit.
   let heard = false;
   let timer = 0;
   const watch = () => {
@@ -345,6 +462,7 @@ function frameHtml(url, port) {
       if (heard) return;
       document.getElementById('failText').textContent = 'The board did not come up. Its server may have restarted.';
       fail.style.display = 'block';
+      vscode.postMessage({ type: 'reconnect' });
     }, 12000);
   };
   watch();
@@ -370,5 +488,6 @@ async function openInBrowser(canvas, route) {
 }
 
 module.exports = {
-  VIEW_TYPE, BoardEditor, openCanvas, openSetup, openInBrowser, postToPanel, tellTheme, editorTheme
+  VIEW_TYPE, BoardEditor, openCanvas, openSetup, openInBrowser, postToPanel, tellTheme, editorTheme,
+  restartBoard
 };

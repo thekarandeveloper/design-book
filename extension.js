@@ -25,9 +25,9 @@ const {
   ensureBoardFile, ensureResources, foldersWithoutCanvas, gitRepos, groupPages,
   findDesignTokens, isFile
 } = require('./src/boards');
-const { request, ensureServer, stopServer, stopAll } = require('./src/server');
+const { request, ensureServer, stopAll, staleSettings } = require('./src/server');
 const {
-  VIEW_TYPE, BoardEditor, openCanvas, openSetup, openInBrowser, postToPanel, tellTheme
+  VIEW_TYPE, BoardEditor, openCanvas, openSetup, openInBrowser, postToPanel, tellTheme, restartBoard
 } = require('./src/board-editor');
 const { ensureClaudeContext, askClaude } = require('./src/claude');
 const { ensureSkill, skillHome } = require('./src/skill');
@@ -90,12 +90,8 @@ function activate(context) {
       const canvas = canvasOf(item);
       if (canvas) vscode.env.openExternal(vscode.Uri.file(canvas.root));
     }),
-    cmd('restart', item => {
-      const canvas = canvasOf(item);
-      if (!canvas) return;
-      stopServer(canvas.id);
-      ensureServer(canvas).then(() => tree.refresh());
-    }),
+    // Through the tab, so an open board follows its server to wherever it now answers.
+    cmd('restart', item => restartBoard(canvasOf(item))),
     cmd('showLog', () => log.show()),
     cmd('installSkill', async () => {
       ensureSkill({ force: true });
@@ -114,6 +110,17 @@ function activate(context) {
     // The board is an iframe and inherits none of the editor's colours, so it is told
     // whenever they change.
     vscode.window.onDidChangeActiveColorTheme(() => tellTheme()),
+    // The history settings reach a board only when its server starts, so a change to
+    // either restarts the servers it applies to. "Takes effect on restart" was a trap: a
+    // repo that turned history off kept committing until somebody remembered to restart.
+    vscode.workspace.onDidChangeConfiguration(e => {
+      if (!e.affectsConfiguration('designbook.saveHistory') && !e.affectsConfiguration('designbook.pushHistory')) return;
+      for (const canvas of staleSettings()) {
+        log.appendLine(`[design book] history settings changed for ${canvas.name}: restarting its server`);
+        vscode.window.setStatusBarMessage(`Design: history settings changed, restarting the board server for ${canvas.name}.`, 5000);
+        restartBoard(canvas);
+      }
+    }),
     { dispose: stopAll }
   );
 
@@ -341,7 +348,7 @@ async function syncTokens(canvas) {
     kt = picked[0].fsPath;
   }
   try {
-    const { generateTokensCss } = require(path.join(extensionPath, 'app', 'tools', 'gen-tokens.cjs'));
+    const { generateTokensCss } = require(path.join(state.extensionPath, 'app', 'tools', 'gen-tokens.cjs'));
     fs.writeFileSync(path.join(canvas.root, 'tokens.css'), generateTokensCss(kt));
     vscode.window.showInformationMessage(`tokens.css written from ${path.basename(kt)}.`);
   } catch (err) {
