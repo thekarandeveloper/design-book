@@ -87,7 +87,30 @@ function boardLines(boardUses, known) {
   return L;
 }
 
-export function rulesBody({ projectRoot, live, pages, sections, refs, parts, components, styles, tokens, preview, palette, native, board, boardUses, pagesHome = 'pages' }) {
+// Whether this board draws a website or a phone app, from the board itself.
+//
+// The native design system is read from the project's code and from the folders beside
+// it, so two boards sharing one folder, a web board and a phone board, were both handed
+// the phone app's Swift and Kotlin. The web board's rules then said "this is a native
+// app, build from its code" over a Next site. A folder says nothing about which board is
+// which; the board does: a live block means it shows a running website, and a board whose
+// own pages are all desktop width is a web board too. Anything else keeps what it was
+// given, so a phone board with no pages yet still gets its system.
+export function boardKind({ board, pages }) {
+  let doc = null;
+  try { doc = board ? JSON.parse(fs.readFileSync(board, 'utf8')) : null; } catch (_) {}
+  if (doc && doc.live && doc.live.command) return 'web';
+  const all = pages || [];
+  if (all.some(p => p.kind === 'live')) return 'web';
+  const own = all.filter(p => p.kind !== 'live' && p.frame && Number(p.frame.width));
+  if (own.length && own.every(p => Number(p.frame.width) >= 768)) return 'web';
+  return own.length ? 'native' : '';
+}
+
+export function rulesBody(args) {
+  const { projectRoot, live, pages, sections, refs, parts, components, styles, tokens, preview, palette, board, boardUses, pagesHome = 'pages' } = args;
+  // A web board is not given the phone app's system, whatever the folder found.
+  const native = boardKind({ board, pages }) === 'web' ? null : args.native;
   const L = [];
   // Whether the board's own colours have been folded into a design system block already.
   let boardShown = false;

@@ -146,3 +146,21 @@ export function createBoard({ studioRoot, boardFile, readJson, writeJson, slug }
 
   return { boardPath, readBoard, writeBoard, listSections };
 }
+
+// Every spelling of a live route the board file already uses, in its sections and in its
+// frame sizes. The dev server is asked which spelling it serves (live.js), but a frame id
+// is `live:` plus that spelling, so an answer that differs from the file's is a frame that
+// loses its section and its size. Whatever the file says wins, which makes the answer the
+// same on a cold server and a warm one.
+export function boardRoutes(doc) {
+  const out = new Set();
+  if (!doc || typeof doc !== 'object') return out;
+  const ids = [
+    ...(Array.isArray(doc.sections) ? doc.sections.flatMap(s => (s && s.frames) || []) : []),
+    ...Object.keys(doc.frames && typeof doc.frames === 'object' ? doc.frames : {})
+  ];
+  for (const id of ids) {
+    if (typeof id === 'string' && id.startsWith('live:')) out.add(id.slice(5));
+  }
+  return out;
+}

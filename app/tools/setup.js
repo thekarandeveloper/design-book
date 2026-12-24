@@ -68,6 +68,9 @@ const readJson = (file, fallback = null) => {
 // the board draws its bar from.
 export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompile, html = true, say = () => {} }) {
   const inStudio = (...p) => path.join(studioRoot, ...p);
+  // Whether this run is the one that makes the board. Only then may it add a page of its
+  // own: on any later run an empty board is a board somebody emptied (KNOWN-ISSUES.md 8).
+  const boardIsNew = !fs.existsSync(boardFile);
   // Where this board's pages go. A folder with more than one board beside it keeps each
   // board's pages in `pages/<board>/`, so setting up a second board does not drop its
   // frames in among the first one's. Everything else the folder holds stays shared.
@@ -75,8 +78,13 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
     const stem = path.basename(boardFile || '').replace(/\.(designbook|design)$/i, '');
     let many = false;
     try {
-      many = fs.readdirSync(path.dirname(boardFile || studioRoot))
-        .filter(f => !f.startsWith('.') && /\.(designbook|design)$/i.test(f)).length > 1;
+      // This board counts whether or not its file has been written yet: the run that
+      // makes a second board beside a first one is exactly when its pages must not land
+      // among the first one's.
+      const boards = new Set(fs.readdirSync(path.dirname(boardFile || studioRoot))
+        .filter(f => !f.startsWith('.') && /\.(designbook|design)$/i.test(f)));
+      if (boardFile) boards.add(path.basename(boardFile));
+      many = boards.size > 1;
     } catch (_) {}
     return stem && many ? `pages/${stem}` : 'pages';
   })();
@@ -102,10 +110,12 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
   const left = [];   // what was found and not converted, with the reason
   let kotlin = '';   // a DesignTokens.kt, which is a better source than anything counted
   let files = 0;
+  let nativeFiles = 0;   // Swift and Kotlin, which say this is a phone app
 
   tell(1, 'reading the repo');
   walkProject(repoRoot, (full, rel, base) => {
     files++;
+    if (/\.(swift|kt)$/.test(base)) nativeFiles++;
     if (files % 25 === 0) tell(1, 'reading the repo', { found: `${files} files read` });
 
     // The project serves this one itself, at a real address. Drawing our own copy of it
@@ -327,16 +337,19 @@ export async function runSetup({ repoRoot, studioRoot, boardFile, name, canCompi
   // new. So it gets one page, written in components, which is both a frame to look at and the
   // shape of the next one somebody writes.
   //
-  // "Nothing on it" has to mean the pages folder is empty, not that this pass converted
-  // nothing. Converting nothing is the normal case for a board that is already set up: every
-  // frame on it was written by hand, and a second pass finds no route to turn into one. The
-  // old test wrote the starter into those folders, where a placeholder screen sits unlisted
-  // among real work and reads as something somebody forgot to finish (KNOWN-ISSUES.md 8).
-  if (!made.length && !drawn.length && !hasPages(inPages())) {
+  // Only on the run that makes the board, and only when it has nothing at all: no page in
+  // its folder and no live project. Any later run that finds a board empty has found one
+  // somebody emptied, and a page put back after it was deleted through frame/delete is the
+  // board overruling them; that is how a 1440 wide web board kept growing a phone frame.
+  // A live block is a board of the project's own pages, which is never empty in the sense
+  // that matters. The page is the shape of the board too: a phone for a repo of Swift and
+  // Kotlin, a desktop page at the board's own frame size for everything else.
+  if (boardIsNew && !made.length && !drawn.length && !doc.live && !hasPages(inPages())) {
     const first = inPages('01-screen.astro');
     if (!fs.existsSync(first)) {
+      const phone = framework === 'native' || (!framework && nativeFiles > 0);
       fs.mkdirSync(inPages(), { recursive: true });
-      fs.writeFileSync(first, STARTER);
+      fs.writeFileSync(first, phone ? STARTER : desktopStarter(doc.frame || DEFAULT_FRAME));
       made.push({ id: 'exp:01-screen', from: '', dir: '', file: pageRel('01-screen.astro') });
     }
   }
@@ -996,7 +1009,30 @@ function freeName(dir, file) {
 
 const escape = s => String(s).replace(/</g, '&lt;');
 
-// The one page a board starts with when the project has none this could convert. Everything
+// The first page of a new web board: a desktop page at the board's own frame size, because
+// a phone on a board of 1440 wide pages is a frame of the wrong kind.
+function desktopStarter(frame) {
+  const width = Number(frame && frame.width) || DEFAULT_FRAME.width;
+  const height = Number(frame && frame.height) || DEFAULT_FRAME.height;
+  return `---
+import Screen from '@kit/base/Screen.astro';
+import Stack from '@kit/base/Stack.astro';
+import Text from '@kit/base/Text.astro';
+---
+
+<Screen title="A page" width={${width}} height={${height}}>
+  <Stack padding="96px 120px" gap={16}>
+    <Text as="h1" size={48} weight={600}>A page of the board</Text>
+    <Text size={18} color="var(--db-text-secondary, #4E6177)">
+      Written in components, with the colours and the sizes from this project's own design
+      system. Change this file and the frame changes as you save it.
+    </Text>
+  </Stack>
+</Screen>
+`;
+}
+
+// The one page a phone board starts with when the project has none this could convert. Everything
 // around the screen comes from the kit, so this is the shape of a page and not a copy of the
 // chrome: see `app/astro-kit`.
 const STARTER = `---
