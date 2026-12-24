@@ -20,4 +20,5 @@ const { items = [], active = items[0], kind = 'line' } = Astro.props;
   .tabs[data-kind='pills'] { display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: var(--db-radius-md, 8px); background: color-mix(in srgb, var(--db-text, #152233) 7%, var(--db-surface, #FFFFFF)); }
   .tabs[data-kind='pills'] button { min-height: 32px; padding: 0 13px; border-radius: calc(var(--db-radius-md, 8px) - 2px); font-size: 14px; }
   .tabs[data-kind='pills'] button[aria-selected='true'] { background: var(--db-surface, #FFFFFF); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+  @media (max-width: 767px) { .tabs[data-kind='pills'] button { min-height: 44px; } }
 </style>

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 //
 //   #/pages        the board of screens
 //   #/system       the project's tokens
+//   #/targets      what the design is for
 //   #/components   the project's components
 //   #/moodboard    references
 //   #/edit/<page>  the editor for a screen the canvas owns

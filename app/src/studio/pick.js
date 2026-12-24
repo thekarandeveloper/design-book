@@ -212,7 +212,7 @@ export function modelFor({ picks, details, note, fileKnown }) {
 // Everything Claude needs to find the thing and change it, as little text as will do: where
 // it is, what it is, the file it is written in, what it looks like, what is wrong with it.
 // Nothing here costs a search, and the file and line are the part that saves the most.
-export function promptFor({ frame, picks, details, issues, note, shot, hasReference, hint }) {
+export function promptFor({ frame, picks, details, issues, note, shot, hasReference, hint, targets }) {
   const out = [];
   out.push(`Design Book: ${frame.title} [${frame.id}] (${frame.width} x ${frame.height})`);
   if (frame.path) out.push(`Frame file: ${frame.path}`);
@@ -268,6 +268,9 @@ export function promptFor({ frame, picks, details, issues, note, shot, hasRefere
   }
   if (shot) out.push(`Screenshot: ${shot}`);
   if (hasReference) out.push('Reference: the second picture in the screenshot is what it should look like.');
+  // A line, not the whole list: the rules file has the rest, and a small change should not
+  // carry a page of instructions with it.
+  if (targets) out.push(`Targets: ${targets}`);
   if (note && note.trim()) out.push('', note.trim());
   if (hint) out.push(hint);
   // A blank line at the end, so pasting this somewhere leaves the cursor on a line of

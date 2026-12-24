@@ -36,6 +36,7 @@ const navIcon = navigation === 'back' ? 'arrow_back' : navigation === 'menu' ? '
   data-scheme={scheme}
   data-variant={variant}
   data-nav={navigation}
+  data-status={String(statusBar)}
   data-elevated={elevated ? 'true' : 'false'}
   style={background ? `--bar-bg: ${background}` : undefined}
 >
@@ -71,7 +72,8 @@ const navIcon = navigation === 'back' ? 'arrow_back' : navigation === 'menu' ? '
     --bar-pad: var(--db-space-1, 4px);
     --bar-edge: var(--db-space-4, 16px);
 
-    height: var(--bar-height);
+    /* The bar's own height and the status bar over it, when it draws one. */
+    height: calc(var(--bar-height) + var(--bar-status, 0px));
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -81,6 +83,8 @@ const navIcon = navigation === 'back' ? 'arrow_back' : navigation === 'menu' ? '
     padding: 0 var(--bar-pad);
     flex: none;
   }
+
+  .bar[data-status='true'] { --bar-status: var(--db-android-status-h, 24px); }
 
   .bar[data-variant='medium'] {
     --bar-height: var(--db-android-appbar-medium-h, 112px);
@@ -163,6 +167,7 @@ const navIcon = navigation === 'back' ? 'arrow_back' : navigation === 'menu' ? '
   .bar[data-variant='centre'] {
     position: relative;
   }
+  .bar[data-variant='centre'] .row { position: relative; }
 
   .bar[data-variant='centre'] .row .title {
     position: absolute;

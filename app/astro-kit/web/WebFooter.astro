@@ -34,4 +34,6 @@ const { brand, line, columns = [], legal } = Astro.props;
   h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
   a, .legal { color: var(--db-text-secondary, #4E6177); font-size: 15px; }
   .legal { margin: 0; font-size: 13px; }
+  /* A link in a list on a phone is a row somebody can hit, so the space is inside it. */
+  @media (max-width: 767px) { nav { gap: 0; } nav a { display: flex; align-items: center; min-height: 44px; } }
 </style>

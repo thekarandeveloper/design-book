@@ -97,7 +97,7 @@ export function Board({
   frames, bands = [], onResize, onFit, onBezel, onReload, onDrop,
   onAddSection, onRenameSection, onRemoveSection, onMoveSection,
   onSelect, onSection, onRename, onDelete, onCheck, onCopy, onSay, onPosters, onDevice, focus,
-  onExportSection, storageKey, empty, arrange = 'across', onArrange
+  onExportSection, storageKey, empty, arrange = 'across', onArrange, targets
 }) {
   // The grid behind the frames. A way of looking at the board rather than part of it, so
   // it is kept per person and per board in the browser: turning your own grid off is not
@@ -316,7 +316,8 @@ export function Board({
     say: onSay || (() => {}),
     onReload,
     onFit,
-    onBezel
+    onBezel,
+    targets: frame && targets ? targets[(bands.find(b => (b.frames || []).includes(frame.id)) || {}).id] || targets[''] : ''
   });
   const pickRef = useRef(pick);
   pickRef.current = pick;

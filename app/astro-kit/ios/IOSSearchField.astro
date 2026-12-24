@@ -13,7 +13,7 @@ const { value = '', placeholder = 'Search', active = false } = Astro.props;
 </div>
 
 <style>
-  .row { display: flex; align-items: center; gap: 12px; padding: 0 var(--db-ios-nav-x, 16px) 8px; }
+  .row { display: flex; align-items: center; gap: 12px; }
   .field { flex: 1; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 9px; border-radius: 10px; background: color-mix(in srgb, var(--db-text, #152233) 8%, transparent); color: var(--db-text-secondary, #4E6177); font-size: 17px; }
   span { color: var(--db-text, #152233); }
   span[data-empty='true'] { color: var(--db-text-secondary, #4E6177); }

@@ -141,6 +141,13 @@ export const putSettings = patch => send('/__api/settings', 'PUT', patch);
 // One frame to another section, or to another place in its own. `after` is a frame to
 // land behind, `to` a place counted from the left, or 'start' or 'end'.
 export const moveFrame = (page, where) => send('/__api/frame/move', 'POST', { page, ...where });
+// What the design is for, and what every agent is told because of it. `section` for one
+// section's own answers over the board's.
+export const getTargets = () => json('/__api/targets');
+export const putTargets = (targets, section) => send('/__api/targets', 'PUT', { targets, section: section || undefined });
+// The project's own values under the kit's names, and one of them set by hand.
+export const getSystem = () => json('/__api/system');
+export const putRole = (role, value) => send('/__api/system', 'PUT', { role, value });
 export const getBoard = () => json('/__api/board');
 export const putBoard = patch => send('/__api/board', 'PUT', patch);
 export const getRefs = () => json('/__api/refs').then(r => r.refs);

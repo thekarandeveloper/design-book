@@ -48,5 +48,6 @@ const { brand, logo, links = [], active, action, second, clear = false } = Astro
   nav a[aria-current] { color: var(--db-text, #152233); }
   .do { display: flex; align-items: center; gap: 18px; margin-left: auto; }
   .menu { display: none; width: 44px; height: 44px; margin-right: -11px; padding: 0; place-items: center; border: 0; background: transparent; color: var(--db-text, #152233); }
+  @media (max-width: 767px) { .brand { display: flex; align-items: center; min-height: 44px; } .do :global(.button) { min-height: 44px; } }
   @media (max-width: 819px) { nav, .second { display: none; } .menu { display: grid; } .in { height: 60px; } .do { gap: 6px; } }
 </style>

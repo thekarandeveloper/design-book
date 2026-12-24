@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { getProject, getTokens, putToken, deleteToken, getPalette, onStudioChanged } from './api.js';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getProject, getTokens, putToken, deleteToken, getPalette, getSystem, putRole, onStudioChanged } from './api.js';
 import { Pointed, usePointed } from './Pointed.jsx';
 
 // The project's own design system, read out of the project's own stylesheet, and
@@ -195,6 +195,7 @@ export function SystemPage() {
   return (
     <div className="st-doc">
       <div className="st-doc-inner">
+        <Roles />
         <h2>Colour</h2>
         <p className="st-note-line">
           {data?.file
@@ -293,6 +294,64 @@ export function SystemPage() {
         </Pointed>
       </div>
     </div>
+  );
+}
+
+// What each colour is for, which is the part a stylesheet does not say.
+//
+// The kit draws a button with "the action colour", and which of a project's colours that is
+// has to be worked out from its names. It is usually right. Where it is not, every premade part
+// on the board is wrong in the same way, so it can be put right here, once. What is set is kept
+// in the board file: the project's stylesheet is not touched.
+const ROLE_NAMES = {
+  primary: 'Action', 'on-primary': 'Words on action', background: 'Page', surface: 'Card', 'surface-raised': 'Quiet fill',
+  border: 'Lines', text: 'Text', 'text-secondary': 'Second text', 'text-muted': 'Quiet text',
+  danger: 'Danger', success: 'Good', warning: 'Careful', accent: 'Accent'
+};
+
+function Roles() {
+  const [sys, setSys] = useState(null);
+  const [wrong, setWrong] = useState('');
+  const timer = useRef(null);
+  const load = useCallback(() => { if (!timer.current) getSystem().then(setSys).catch(() => {}); }, []);
+  useEffect(() => { load(); return onStudioChanged(load); }, [load]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  if (!sys || sys.kind !== 'web') return null;
+
+  // A colour picker answers for every pixel it is dragged over. The tile follows at once and
+  // the file is written when the hand stops.
+  const put = (role, value, wait) => {
+    setSys(s => ({ ...s, light: { ...s.light, ...(value ? { [role]: value } : {}) }, set: { ...s.set, [role]: value || undefined } }));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      putRole(role, value).then(s => { setWrong(''); setSys(s); }).catch(err => { setWrong(String(err.message || err)); load(); });
+    }, wait);
+  };
+
+  return (
+    <>
+      <h2>What each colour is for</h2>
+      <p className="st-note-line">
+        {sys.guessed
+          ? 'This project does not name its action colour, so the first one here is a guess. Set it once and every premade part follows.'
+          : 'How the premade parts read this project. Change one here if it was read wrongly: only the board changes, not the stylesheet.'}
+      </p>
+      {wrong ? <div className="st-banner st-bad">{wrong}</div> : null}
+      <div className="st-chips">
+        {Object.keys(ROLE_NAMES).filter(r => sys.light[r]).map(role => (
+          <div key={role} className="st-chip" title={`${sys.light[role]}${(sys.from || {})[role] ? `, from ${sys.from[role]}` : ''}`}>
+            <label className="st-chip-art" style={{ background: `linear-gradient(${sys.light[role]}, ${sys.light[role]}), ${sys.light.background || '#fff'}` }}>
+              <input type="color" aria-label={ROLE_NAMES[role]} value={hexOf(sys.light[role])} onChange={e => put(role, e.target.value, 350)} />
+            </label>
+            <b>{ROLE_NAMES[role]}</b>
+            {(sys.set || {})[role]
+              ? <button className="st-chip-back" onClick={() => put(role, '', 0)}>Undo</button>
+              : <i>{((sys.from || {})[role] || 'worked out').replace(/^--/, '')}</i>}
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 

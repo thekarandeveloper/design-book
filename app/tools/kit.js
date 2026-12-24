@@ -80,7 +80,8 @@ function read(folder, file) {
       props.push({ name, optional: true, type: d === undefined ? 'any' : /^['"]/.test(d) ? 'string' : /^(true|false)$/.test(d) ? 'boolean' : /^-?[\d.]+$/.test(d) ? 'number' : 'any', note: '' });
     }
   }
-  for (const p of props) if (defaults[p.name] !== undefined && !/^(''|""|\[\]|\{\})$/.test(defaults[p.name])) p.default = defaults[p.name];
+  // `active = items[0]` is the first of the list, and reading it as the whole list is wrong.
+  for (const p of props) if (defaults[p.name] !== undefined && !/^[a-z]\w*$/.test(defaults[p.name].replace(/^(true|false)$/, '1')) && !/^(''|""|\[\]|\{\})$/.test(defaults[p.name])) p.default = defaults[p.name];
   const markup = text.slice(text.indexOf('\n---', 3) + 4).replace(/<style[\s\S]*?<\/style>/g, '');
   const slots = [...markup.matchAll(/<slot(?:\s+name="([\w-]+)")?/g)].map(m => m[1] || 'default');
   const name = file.replace(/\.astro$/, '');

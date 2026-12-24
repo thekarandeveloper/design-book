@@ -7,6 +7,7 @@ import { PagesBoard } from './PagesBoard.jsx';
 import { Moodboard } from './Moodboard.jsx';
 import { Gallery } from './Gallery.jsx';
 import { SystemPage } from './SystemPage.jsx';
+import { Targets } from './Targets.jsx';
 import { Editor } from './Editor.jsx';
 
 // One bar, and the board under it.
@@ -20,6 +21,7 @@ import { Editor } from './Editor.jsx';
 const SECTIONS = [
   ['pages', 'Screens'],
   ['system', 'Design system'],
+  ['targets', 'Targets'],
   ['moodboard', 'Moodboard']
 ];
 
@@ -157,6 +159,7 @@ export function App() {
         {route.view === 'moodboard' ? <Moodboard /> : null}
         {route.view === 'components' ? <Gallery /> : null}
         {route.view === 'system' ? <SystemPage /> : null}
+        {route.view === 'targets' ? <Targets /> : null}
       </div>
 
       {/* The thing you reach for while looking at the board sits in the corner nearest

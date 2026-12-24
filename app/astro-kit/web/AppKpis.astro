@@ -35,5 +35,5 @@ const { items = [] } = Astro.props;
   p[data-good='false'] { color: color-mix(in srgb, var(--db-danger, #DC2626) 75%, var(--db-text, #152233)); }
   em { font-style: normal; font-weight: 600; }
   i { font-style: normal; color: var(--db-text-secondary, #4E6177); }
-  @media (max-width: 819px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi:nth-child(odd) { border-left: 0; } .kpi:nth-child(n + 3) { border-top: 1px solid var(--db-border, #D8E3EF); } .trend { display: none; } }
+  @media (max-width: 819px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi + .kpi:nth-child(odd) { border-left: 0; } .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; } p { flex-wrap: wrap; gap: 0 5px; } em { white-space: nowrap; } .kpi:nth-child(n + 3) { border-top: 1px solid var(--db-border, #D8E3EF); } .trend { display: none; } }
 </style>

@@ -8,7 +8,7 @@
 interface Props {
   direction?: 'column' | 'row';
   gap?: number | string;
-  padding?: string;
+  padding?: number | string;
   align?: string;
   justify?: string;
   grow?: boolean;
@@ -32,7 +32,7 @@ const len = (v) => (typeof v === 'number' ? `${v}px` : v);
 const style = [
   `flex-direction:${direction}`,
   `gap:${len(gap)}`,
-  padding ? `padding:${padding}` : null,
+  padding ? `padding:${len(padding)}` : null,
   align ? `align-items:${align}` : null,
   justify ? `justify-content:${justify}` : null,
   // A stack that grows fills the space its parent has left. min-height:0 goes with it,

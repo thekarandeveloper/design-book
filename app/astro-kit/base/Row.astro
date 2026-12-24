@@ -9,7 +9,7 @@ interface Props {
   gap?: number | string;
   align?: string;
   justify?: string;
-  padding?: string;
+  padding?: number | string;
   width?: number | string;
   height?: number | string;
 }
@@ -29,7 +29,7 @@ const style = [
   `gap:${len(gap)}`,
   `align-items:${align}`,
   justify ? `justify-content:${justify}` : null,
-  padding ? `padding:${padding}` : null,
+  padding ? `padding:${len(padding)}` : null,
   width ? `width:${len(width)}` : null,
   height ? `height:${len(height)}` : null
 ].filter(Boolean).join(';');

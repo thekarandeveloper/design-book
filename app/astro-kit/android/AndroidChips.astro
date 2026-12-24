@@ -11,7 +11,7 @@ const { items = [], active = [], scroll = true } = Astro.props;
 
 <style>
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chips[data-scroll='true'] { flex-wrap: nowrap; overflow: hidden; }
+  .chips[data-scroll='true'] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   span { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 16px; box-sizing: border-box; border: 1px solid var(--db-border, #D8E3EF); border-radius: 8px; color: var(--db-text-secondary, #4E6177); font-size: 14px; font-weight: 500; }
   span[data-on='true'] { padding-left: 10px; border-color: transparent; background: color-mix(in srgb, var(--db-primary, #2E7BF6) 16%, var(--db-surface, #FFFFFF)); color: var(--db-text, #152233); }
 </style>

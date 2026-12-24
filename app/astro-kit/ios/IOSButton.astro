@@ -90,7 +90,7 @@ const {
      any shade and in dark mode without a second colour. */
   .btn[data-variant='tinted'] {
     background: color-mix(in srgb, var(--db-ios-btn-accent) 15%, transparent);
-    color: var(--db-ios-btn-accent);
+    color: color-mix(in srgb, var(--db-ios-btn-accent) 80%, var(--db-text, #152233));
   }
 
   .btn[data-variant='plain'] {

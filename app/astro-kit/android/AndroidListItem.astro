@@ -111,7 +111,8 @@ const initial = String(title).trim().charAt(0).toUpperCase();
     height: var(--db-android-avatar, 40px);
     border-radius: var(--db-radius-full, 999px);
     background: color-mix(in srgb, var(--db-primary, #2E7BF6) 16%, transparent);
-    color: var(--db-primary, #2E7BF6);
+    /* Towards the ink: the plain action colour on its own tint is under 4.5 to 1. */
+    color: color-mix(in srgb, var(--db-primary, #2E7BF6) 45%, var(--db-text, #152233));
     display: inline-flex;
     align-items: center;
     justify-content: center;

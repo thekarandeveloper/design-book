@@ -68,7 +68,7 @@ const { brand, nav = [], active, user, title, side = 248 } = Astro.props;
     nav { display: flex; }
     nav a { flex: 1; flex-direction: column; justify-content: center; gap: 3px; min-height: 50px; padding: 0; font-size: 11px; }
     nav a span { flex: none; max-width: 100%; }
-    nav a[aria-current] { background: transparent; color: var(--db-primary, #2E7BF6); }
+    nav a[aria-current] { background: transparent; color: color-mix(in srgb, var(--db-primary, #2E7BF6) 75%, var(--db-text, #152233)); }
     header { padding: 0 20px; } .page { padding: 0 20px 20px; }
   }
 </style>

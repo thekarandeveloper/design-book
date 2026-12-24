@@ -618,6 +618,7 @@ export function PagesBoard({ studio: initial, onSelect, onSection, focus }) {
       <Board
         frames={frames}
         bands={placed.bands}
+        targets={studio?.targetLine}
         arrange={arrange}
         onArrange={onArrange}
         onPosters={onPosters}

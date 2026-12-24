@@ -125,7 +125,7 @@ function useFrameScan(frame, on) {
 
 // ── the state behind it all ─────────────────────────────────────────────────
 
-export function usePick({ frame, inside, scrolled, say, onReload, onFit }) {
+export function usePick({ frame, inside, scrolled, say, onReload, onFit, targets }) {
   const live = !!frame && frame.running && !inside;
   const state = useFrameScan(frame, live);
   const list = state.scan ? state.scan.list : null;
@@ -146,7 +146,7 @@ export function usePick({ frame, inside, scrolled, say, onReload, onFit }) {
 
   // Everything the actions read, as it is now, so they never act on a render that is over.
   const S = useRef({});
-  S.current = { frame, list, picks, details, issues, note, reference, thumb, scrolled };
+  S.current = { frame, list, picks, details, issues, note, reference, thumb, scrolled, targets };
 
   // A different frame starts clean.
   const frameId = frame ? frame.id : '';
@@ -337,7 +337,7 @@ export function usePick({ frame, inside, scrolled, say, onReload, onFit }) {
     return promptFor({
       frame: s.frame, picks: s.picks, details: s.details, issues: s.issues,
       note: s.note, shot: shotFile || (s.thumb && s.thumb.file), hasReference: !!s.reference,
-      hint: model ? model.hint : ''
+      hint: model ? model.hint : '', targets: S.current.targets
     });
   }, []);
 

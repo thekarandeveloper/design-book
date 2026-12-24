@@ -17,6 +17,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { AstroSource } from './astro.js';
 import { readNativeTokens, tokenCss, readFontFiles, fontCss } from './native.js';
+import { readWebTokens, webTokenCss, webFontCss } from './webtokens.js';
 import { cacheRoot } from './posters.js';
 import { findBrowser } from './export.js';
 import { astroMeta } from './astro.js';
@@ -57,7 +58,19 @@ if (!wanted.length) {
 }
 
 const native = (() => { try { return readNativeTokens(root); } catch (_) { return null; } })();
-astro.setTokens([tokenCss(native), fontCss(readFontFiles(root))].filter(Boolean).join('\n'));
+// The same choice the board makes: a native app's own system where there is one, otherwise the
+// custom properties of the website, with whatever was set by hand on the board over them.
+const isNative = native && (native.roles || []).length + (native.brand || []).length > 0;
+const set = (() => {
+  try {
+    const board = fs.readdirSync(root).find(f => f.endsWith('.designbook') && f !== '.designbook');
+    return JSON.parse(fs.readFileSync(path.join(root, board), 'utf8')).system || {};
+  } catch (_) { return {}; }
+})();
+const web = isNative ? null : (() => { try { return readWebTokens(root, { set }); } catch (_) { return null; } })();
+astro.setTokens((web
+  ? [webFontCss(root, web.type.families), webTokenCss(web)]
+  : [tokenCss(native), fontCss(readFontFiles(root))]).filter(Boolean).join('\n'));
 if (!await astro.start()) {
   console.error('The page compiler did not start:', astro.why);
   process.exit(1);

@@ -100,6 +100,18 @@ export const DIALS = {
     lively: ['Lively', 'Quick and a little playful, never in an error or near money.'] } }
 };
 
+// Whole sets, for somebody who knows what they are making and not yet what to press.
+export const PRESETS = {
+  launch: { label: 'Marketing site', about: 'A page that gets sign ups', set: { goal: 'marketing', priorities: ['conversion', 'brand', 'words'], motion: 'rich', density: 'airy', daring: 'fresh', voice: 'warm' } },
+  lean: { label: 'Low cost', about: 'Good, quickly, from what is already built', set: { goal: 'use', priorities: ['cost', 'usability', 'speed'], motion: 'none', density: 'balanced', daring: 'safe', voice: 'plain' } },
+  product: { label: 'Product UI', about: 'Screens people use every day', set: { goal: 'use', priorities: ['usability', 'craft', 'access'], motion: 'subtle', density: 'balanced', daring: 'safe', voice: 'plain' } },
+  tool: { label: 'Dashboard', about: 'A lot of numbers, read fast', set: { goal: 'use', priorities: ['usability', 'speed', 'craft'], motion: 'none', density: 'dense', daring: 'safe', voice: 'plain' } },
+  shop: { label: 'Pricing and paywall', about: 'Choosing and paying', set: { goal: 'sell', priorities: ['conversion', 'words', 'usability'], motion: 'subtle', density: 'balanced', daring: 'safe', voice: 'plain' } },
+  first: { label: 'Onboarding', about: 'From install to a first result', set: { goal: 'start', priorities: ['usability', 'words', 'craft'], motion: 'subtle', density: 'airy', daring: 'fresh', voice: 'warm' } },
+  careful: { label: 'Money or health', about: 'Where being wrong costs somebody', set: { goal: 'trust', priorities: ['access', 'words', 'usability'], motion: 'subtle', density: 'balanced', daring: 'safe', voice: 'formal' } },
+  show: { label: 'Showpiece', about: 'Animation and new ideas first', set: { goal: 'attention', priorities: ['brand', 'craft', 'words'], motion: 'rich', density: 'airy', daring: 'bold', voice: 'lively' } }
+};
+
 export const WORDS = {
   audience: { label: 'Who it is for', hint: 'Shop owners in small towns, on a cheap Android phone' },
   action: { label: 'The one thing they should do', hint: 'Start the free week' },
@@ -174,5 +186,6 @@ export const targetOptions = () => ({
   goal: Object.fromEntries(Object.entries(GOALS).map(([k, v]) => [k, { label: v.label, about: v.about, recipe: v.recipe }])),
   priorities: Object.fromEntries(Object.entries(PRIORITIES).map(([k, v]) => [k, { label: v.label, about: v.about }])),
   dials: Object.fromEntries(Object.entries(DIALS).map(([k, v]) => [k, { label: v.label, options: Object.fromEntries(Object.entries(v.options).map(([o, [label, about]]) => [o, { label, about: about.replace(/`/g, '') }])) }])),
+  presets: PRESETS,
   words: WORDS
 });

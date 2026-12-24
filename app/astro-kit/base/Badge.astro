@@ -17,7 +17,10 @@ const { label, tone = 'neutral' } = Astro.props;
 <style>
   .badge {
     --tone: var(--db-text-secondary, #4E6177);
+    /* The size of its word, inside a grid or a column as well as on a line. */
     display: inline-flex;
+    justify-self: start;
+    align-self: center;
     align-items: center;
     height: 24px;
     padding: 0 9px;

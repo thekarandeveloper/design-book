@@ -468,12 +468,15 @@ export const AUDIT = function audit(frame, scope) {
       const style = getComputedStyle(el);
       const r = el.getBoundingClientRect();
       const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-      const size = parseFloat(style.fontSize) || 16;
+      const drawn = el instanceof SVGElement && el.getScreenCTM ? el.getScreenCTM() : null;
+      const size = (parseFloat(style.fontSize) || 16) * (drawn ? Math.hypot(drawn.a, drawn.b) || 1 : 1);
 
       if (own) {
         const text = words(el);
         // The fill wins over the colour when it is set: that is what paints the glyphs.
-        const fill = rgb(style.webkitTextFillColor);
+        // Words in an SVG are painted by `fill` and nothing else, and are drawn at the size the
+        // picture was scaled to rather than the size that was written.
+        const fill = rgb(drawn ? style.fill : style.webkitTextFillColor);
         const base = fill || rgb(style.color);
         const ink = base ? { ...base, a: base.a * opacityOf(el) } : null;
         if (ink && ink.a > 0.1) {
@@ -494,7 +497,8 @@ export const AUDIT = function audit(frame, scope) {
             add('could not measure', 'note', text, el, 'text over a picture, so its contrast is not known from the styles', probe);
           }
         }
-        if (size < 11) add('too small to read', 'warn', text, el, `${size.toFixed(0)}px`);
+        // 10 is what iOS sets the words of a tab bar in.
+        if (Math.round(size) < (frame.touch ? 10 : 11)) add('too small to read', 'warn', text, el, `${size.toFixed(0)}px`);
 
         const raw = el.textContent || '';
         if (/\u2014/.test(raw)) add('em dash', 'bad', text, el, 'we do not use them; a comma or a full stop');
@@ -513,7 +517,10 @@ export const AUDIT = function audit(frame, scope) {
         // Text past the right edge is a mistake; a shape past it is a decision. Text below
         // the bottom is not reported here: a page longer than its frame is one fact, said
         // once at the end, not once per line of the footer.
-        if (Math.round(r.right - frame.width) > 2 && r.width < frame.width) {
+        // A row that scrolls sideways is meant to run off the side.
+        let slides = false;
+        for (let p = el.parentElement; p && !slides; p = p.parentElement) slides = p !== document.documentElement && p !== document.body && /auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 2;
+        if (!slides && Math.round(r.right - frame.width) > 2 && r.width < frame.width) {
           add('text past the edge', 'bad', text, el, `${Math.round(r.right - frame.width)}px outside the frame`);
         }
       }
@@ -677,6 +684,7 @@ export const PROBE = function probe(n, on) {
     sheet.id = '__db_probe';
     // Only the paint of the words goes: nothing here may move a box.
     sheet.textContent = '[data-db-probe]{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;-webkit-text-stroke-width:0!important;text-decoration-color:transparent!important;caret-color:transparent!important;transition:none!important}'
+      + 'svg [data-db-probe]{fill:transparent!important;stroke:transparent!important}'
       + '[data-db-probe] *{visibility:hidden!important;transition:none!important}';
     (document.head || document.documentElement).appendChild(sheet);
   }

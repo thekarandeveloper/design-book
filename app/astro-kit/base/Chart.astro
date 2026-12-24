@@ -93,13 +93,13 @@ const last = data.length - 1;
       {kind !== 'bar' && two && <path class="line was" d={path(d => d.before ?? 0)} />}
       {kind !== 'bar' && <path class="line" d={path(d => d.value)} />}
       {kind !== 'bar' && data.length > 0 && <circle class="dot" cx={x(last)} cy={y(data[last].value)} r={spark ? 3 : 4.5} />}
-      {!spark && data.map((d, i) => i % every === 0 && <text class="t" x={x(i)} y={height - 8} text-anchor={kind === 'bar' ? 'middle' : i === 0 ? 'start' : i === last ? 'end' : 'middle'}>{d.label}</text>)}
+      {!spark && data.map((d, i) => i % every === 0 && <text class="t" data-odd={String((i / every) % 2 === 1 && data.length > 5)} x={x(i)} y={height - 8} text-anchor={kind === 'bar' ? 'middle' : i === 0 ? 'start' : i === last ? 'end' : 'middle'}>{d.label}</text>)}
     </svg>
   )}
 </figure>
 
 <style>
-  .chart { margin: 0; width: 100%; display: grid; gap: 12px; color: var(--db-text, #152233); }
+  .chart { container-type: inline-size; margin: 0; width: 100%; display: grid; gap: 12px; color: var(--db-text, #152233); }
   .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
   figcaption { font-size: 15px; font-weight: 600; }
   .key { display: flex; gap: 16px; font-size: 13px; color: var(--db-text-secondary, #4E6177); }
@@ -109,6 +109,12 @@ const last = data.length - 1;
   .grid { stroke: color-mix(in srgb, var(--db-text, #152233) 9%, transparent); stroke-width: 1; }
   .base { stroke: color-mix(in srgb, var(--db-text, #152233) 26%, transparent); stroke-width: 1; }
   .n, .t { fill: var(--db-text-secondary, #4E6177); font-size: 12px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  /* The drawing is scaled to the room it has, words and all. In a phone's width that left them
+     at half their size, so there they are written bigger and every second one is left out. */
+  @container (max-width: 420px) {
+    .n, .t { font-size: 21px; }
+    .t[data-odd='true'] { display: none; }
+  }
   .now, .dot { fill: var(--db-chart-main, var(--db-primary, #2E7BF6)); }
   path.was { fill: color-mix(in srgb, var(--db-text, #152233) 34%, var(--db-surface, #FFFFFF)); }
   .wash { fill: var(--db-chart-main, var(--db-primary, #2E7BF6)); opacity: 0.12; }

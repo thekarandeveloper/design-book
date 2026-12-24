@@ -363,7 +363,16 @@ export class AstroSource {
       // than one way: `?bezel=0` is the same page without the device drawn round it, and
       // `Screen` reads it there.
       const ask = this.origin + rel + (query ? (query.startsWith('?') ? query : '?' + query) : '');
-      res = await fetch(ask, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(30000) });
+      // A file saved a moment ago is not at its address until the compiler has noticed it.
+      // Asked for before that, a good page answered as missing, and an agent told its page
+      // had failed went and wrote it again. So a 404 is only believed when there is no file.
+      const until = Date.now() + 5000;
+      for (;;) {
+        res = await fetch(ask, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(30000) });
+        if (res.status !== 404 || Date.now() > until || !fs.existsSync(path.join(this.studioRoot, 'pages', `${decodeURIComponent(rel).replace(/^\/+|\/+$/g, '')}.astro`))) break;
+        await res.body?.cancel();
+        await new Promise(r => setTimeout(r, 120));
+      }
     } catch (err) {
       return { status: 502, html: this.card('The page compiler did not answer', err.message) };
     }

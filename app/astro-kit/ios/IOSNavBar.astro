@@ -108,7 +108,10 @@ const vars = [
     background: var(--db-border, #D8E3EF);
   }
 
+  /* What the title is centred on. Without it the title was laid on the whole bar, which with
+     a status bar in it is behind the island. */
   .row {
+    position: relative;
     display: flex;
     align-items: center;
     box-sizing: border-box;

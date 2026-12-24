@@ -32,7 +32,7 @@ import { snapshot as gitSnapshot, since as gitSince, restore as gitRestore } fro
 import { readNativeTokens, tokenCss, readFontFiles, fontCss } from './native.js';
 import { createHistory } from './history.js';
 import { kitText, readKit, readRecipes, composePage } from './kit.js';
-import { cleanTargets, targetsFor, targetOptions, targetsLine } from './targets.js';
+import { cleanTargets, targetsFor, targetLines, targetOptions, targetsLine } from './targets.js';
 import { ROLES, readWebTokens, webTokenCss, webFontCss } from './webtokens.js';
 import { AstroSource, ASTRO_ROUTE, astroMeta as astroPageMeta } from './astro.js';
 import { isScreenSize } from '../src/studio/frames.js';
@@ -2346,6 +2346,8 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const now = readBoard();
             return send({
               targets: targetsFor(now), sections: now.sectionTargets || {},
+              // The instructions as they stand, for the board and for each section with its own.
+              says: Object.fromEntries(['', ...Object.keys(now.sectionTargets || {})].map(id => [id, targetLines(targetsFor(now, id)).filter(Boolean).map(l => l.replace(/^- /, '').replace(/[*`]/g, ''))])),
               line: targetsLine(targetsFor(now)), options: targetOptions()
             });
           }
