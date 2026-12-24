@@ -10,7 +10,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { findBrowser, withPage, brokenPage } from './chrome.js';
+import { findBrowser, withPage, brokenPage, holdStill } from './chrome.js';
 
 // Which browser draws it is decided in chrome.js now, where the one shared browser is
 // started; this still answers for anything that asks here.
@@ -66,6 +66,7 @@ export async function shoot({ url, width, height, dir, ...given }) {
     if (o.background === 'white') {
       await page.addStyleTag({ content: 'html,body{background:#fff !important}' });
     }
+    await holdStill(page);
 
     // The same frame exported again is the next version of it, not a file with a number
     // stuck on the end: v2, v3, so the newest one is obvious in a folder. Named only once
@@ -142,6 +143,7 @@ export async function shootSection({ frames, dir, name, kind, format, scale, bac
       // behind a drawn phone read as a card round every one of them.
       const bare = how === 'sheet';
       if (bare) await page.addStyleTag({ content: 'html,body{background:transparent !important}' }).catch(() => {});
+      await holdStill(page);
       const type = how === 'images' ? o.format : 'png';
       const buf = await page.screenshot({
         type,

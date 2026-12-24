@@ -68,6 +68,10 @@ Every element comes back with an empty `attrs` map, including elements that plai
 It makes the endpoint useless for the one thing it is reached for: finding out whether the
 attribute a rule depends on is really on the element.
 
+**Fixed on 2026-12-24.** Both readers of an element took about ten fixed attributes, so a
+`data-*` never appeared. Both now return every attribute but `class`, `style` and Astro's own
+source marks.
+
 ## 5. `is:global` in one page reaches every frame
 
 A page that declares `<style is:global>:root { --x: 1 }</style>` changes every other frame
@@ -98,6 +102,13 @@ Until it is fixed, write a repeating animation so that **0% is the state worth s
 and say in the hand-over that the motion has to be watched on the board rather than in the
 picture. A one-frame-per-second capture, or honouring the delay, would make motion
 reviewable the way layout already is.
+
+**Fixed on 2026-12-24, and the cause was not what this said.** Nothing froze the motion:
+the hover and reduced-motion emulation never took effect, because Puppeteer refused the whole
+list over `hover`, and a picture was simply taken about half a second after load, wherever
+the motion happened to be. `holdStill()` in `chrome.js` now stops every animation at the
+moment worth seeing before an export or a picture: one that runs once where it ends, one that
+loops halfway through a cycle. The hover emulation goes through the protocol and works.
 
 ## 7. A frame's poster is not rebuilt when its page changes, so a zoomed-out board shows the old design
 

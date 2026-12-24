@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { withPage, draw, pictures, brokenPage } from './chrome.js';
+import { withPage, draw, pictures, brokenPage, holdStill } from './chrome.js';
 
 export function cacheRoot(boardRoot) {
   const base = process.platform === 'darwin'
@@ -152,6 +152,7 @@ async function capture({ url, width, height }) {
       await pictures(page);
       await new Promise(r => setTimeout(r, 200));
     }
+    await holdStill(page);
     const scale = Math.min(1, ACROSS / w, MOST_DOWN / full);
     // A page that draws a phone round itself leaves the chassis transparent, so the board
     // shows through it. A JPEG cannot hold that, and what came back instead was a white

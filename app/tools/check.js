@@ -8,7 +8,7 @@
 
 import { withPage, brokenPage } from './chrome.js';
 
-import { AUDIT } from './audit-fn.js';
+import { AUDIT, refine } from './audit-fn.js';
 export { AUDIT };
 
 // The longest one check may take. Checks run one after another, and one page that never
@@ -37,6 +37,9 @@ export async function check({ url, width, height, grow, touch, screen, limit = C
       }];
     }
     await page.evaluate(() => (document.fonts ? document.fonts.ready : null)).catch(() => {});
-    return page.evaluate(AUDIT, { width, height, grow: !!grow, touch: !!touch, screen: screen === undefined ? !!grow : !!screen });
+    const issues = await page.evaluate(AUDIT, { width, height, grow: !!grow, touch: !!touch, screen: screen === undefined ? !!grow : !!screen });
+    // Contrast is settled from the pixels where the style alone cannot say: a gradient, a
+    // photograph or a wash in a layer beside the words.
+    return refine(page, issues);
   });
 }

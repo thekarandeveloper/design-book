@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openPage, withPage, draw } from './chrome.js';
 import { sourceFromStack, projectPath } from './sourcemap.js';
-import { AUDIT } from './check.js';
+import { AUDIT, refine } from './audit-fn.js';
 import { SCAN, DETAIL, FIND } from './page-fns.js';
 
 const IDLE = 150000;
@@ -46,6 +46,21 @@ const MARK = function mark(boxes) {
     layer.appendChild(el);
   }
   document.documentElement.appendChild(layer);
+};
+
+// Every attribute on an element, as written. The class and id are answered on their own
+// already, and Astro's source markers are where the answer's `source` comes from, so
+// they would only be the same thing said twice, at length.
+const ATTRS = function attrs(n) {
+  const el = window.__dbEls && window.__dbEls[n];
+  if (!el || !el.attributes) return null;
+  const out = {};
+  for (const a of el.attributes) {
+    if (a.name === 'class' || a.name === 'id' || a.name.startsWith('data-astro-source-')) continue;
+    if (Object.keys(out).length >= 40) break;
+    out[a.name] = String(a.value).slice(0, 200);
+  }
+  return out;
 };
 
 // ── what runs here ────────────────────────────────────────────────────────
@@ -132,6 +147,11 @@ export async function scan(s) {
 export async function detail(s, i, { root, studioRoot }) {
   const d = await s.run(page => page.evaluate(DETAIL, i));
   if (!d || d.stale) return { stale: true };
+  // Every attribute the element carries, not only the handful the detail reads for its own
+  // purposes. The question this endpoint is asked most is whether the `data-*` a rule
+  // matches on is really on the element, and with only that handful it always said no.
+  const all = await s.run(page => page.evaluate(ATTRS, i)).catch(() => null);
+  if (all) d.attrs = { ...all, ...(d.attrs || {}) };
 
   // The file and line: the framework's own word where it gave one, and failing that the
   // position in the bundle, turned into the file somebody wrote by its source map.
@@ -424,8 +444,10 @@ export async function auditElement(s, i, { screen, touch }) {
     const handle = await page.evaluateHandle(n => (window.__dbEls && window.__dbEls[n]) || null, i);
     const el = handle.asElement();
     if (!el) return { stale: true };
-    const issues = await page.evaluate(AUDIT, { width: s.width, height: s.height, grow: true, screen: !!screen, touch: !!touch }, el);
+    const found = await page.evaluate(AUDIT, { width: s.width, height: s.height, grow: true, screen: !!screen, touch: !!touch }, el);
     await handle.dispose().catch(() => {});
+    // Contrast measured again from the pixels, since this page can be photographed.
+    const issues = await refine(page, found).catch(() => found.map(({ probes, ...rest }) => rest));
     return { issues };
   });
 }

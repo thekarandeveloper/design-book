@@ -11,8 +11,12 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { findBrowser } from './export.js';
+import { holdStill } from './chrome.js';
 
-const PORT = 5398;
+// A free port, asked for rather than fixed: Vite moves to the next port when one is taken,
+// and a fixed one ended up talking to some other board's server.
+import net from 'node:net';
+const PORT = await new Promise(r => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 const app = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'styles-')));
 const studio = path.join(temp, '.designbook');
@@ -40,6 +44,13 @@ import Screen from '@kit/base/Screen.astro';
 ---
 <Screen title="B" width={393} height={852} bezel={false}><div class="t">b</div></Screen>
 <style>:global(:root){--tint:rgb(4, 5, 6)} .t{color:var(--tint)}</style>
+`);
+fs.writeFileSync(path.join(studio, 'pages', '05-glow.astro'), `---
+import Screen from '@kit/base/Screen.astro';
+---
+<Screen title="G" width={393} height={852} bezel={false}><div class="g">glow</div><p class="w">words</p></Screen>
+<style>.g{animation:glow 2s infinite} @keyframes glow{0%{opacity:0}50%{opacity:1}100%{opacity:0}}
+.w{color:#fff;background:linear-gradient(var(--deep, #111), #222)}</style>
 `);
 fs.writeFileSync(path.join(studio, 'pages', '03-broken.astro'), `---\nimport 'not-a-package-anywhere';\n---\n<div>x</div>\n`);
 fs.writeFileSync(path.join(studio, 'pages', '04-font.astro'), `---\nimport 'fakefont';\nimport Screen from '@kit/base/Screen.astro';\n---\n<Screen title="F" width={393} height={852} bezel={false}><div class="f">x</div></Screen>\n`);
@@ -99,6 +110,21 @@ try {
   const broken = await (await fetch(url('03-broken'))).text();
   ok('a page that does not compile says why', /not-a-package-anywhere/.test(broken), broken.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 200));
   ok('a page can import a package the project has installed', (await cold('04-font', '.f', 'color')) === 'rgb(7, 7, 7)');
+
+  {
+    const b = await puppeteer.launch({ executablePath: findBrowser(), headless: true });
+    const p = await b.newPage();
+    await p.goto(url('05-glow'), { waitUntil: 'networkidle2' });
+    await holdStill(p);
+    const o = Number(await style(p, '.g', 'opacity'));
+    ok('a looping animation is photographed where it shows, not at its invisible start', o > 0.9, `opacity ${o}`);
+    await b.close();
+  }
+  const checked = await (await fetch(`http://localhost:${PORT}/__api/check`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: 'pages/05-glow.astro' }) })).json();
+  const c = checked.checks && checked.checks['exp:05-glow'];
+  ok('a check answers for a frame named by its file', !!c && !c.failed, JSON.stringify(checked).slice(0, 300));
+  ok('and white words on a gradient ground are not called unreadable', !!c && !(c.issues || []).some(i => i.kind === 'contrast' && i.severity === 'bad'),
+    JSON.stringify((c && c.issues) || []).slice(0, 300));
 } finally {
   proc.kill('SIGTERM');
 }

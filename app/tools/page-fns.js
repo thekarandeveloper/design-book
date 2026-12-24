@@ -231,9 +231,13 @@ export const DETAIL = function detail(i) {
   for (let n = el; n && n !== document.body; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
 
   const attrs = {};
-  for (const k of ['href', 'src', 'alt', 'role', 'aria-label', 'type', 'placeholder', 'name', 'title', 'for']) {
-    const v = el.getAttribute(k);
-    if (v) attrs[k] = v.slice(0, 120);
+  // Every attribute, not a fixed list: the one somebody asks about is usually a data-*
+  // that a rule depends on (KNOWN-ISSUES 4). Astro's own source marks are left out, the
+  // source is reported on its own.
+  for (const a of el.attributes) {
+    if (a.name === 'class' || a.name === 'style' || a.name.startsWith('data-astro-')) continue;
+    if (Object.keys(attrs).length >= 30) break;
+    attrs[a.name] = String(a.value).slice(0, 120);
   }
 
   const parents = [];

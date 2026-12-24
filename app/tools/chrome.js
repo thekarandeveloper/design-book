@@ -217,13 +217,39 @@ async function quiet(page) {
 // And a pointer is pretended: a headless browser has none, so every rule written for
 // `(hover: hover)` is off, and a button's hover state is a state it cannot be in.
 async function calm(page) {
-  await page.emulateMediaFeatures([
-    { name: 'prefers-reduced-motion', value: 'reduce' },
-    { name: 'hover', value: 'hover' },
-    { name: 'pointer', value: 'fine' },
-    { name: 'any-hover', value: 'hover' },
-    { name: 'any-pointer', value: 'fine' }
-  ]).catch(() => {});
+  // Through the protocol rather than Puppeteer's helper: the helper refuses `hover` and
+  // `pointer` as unsupported and drops the whole list with them, so none of this was ever
+  // on. Reduced motion stays off: it changes what a page that honours it looks like, and
+  // holdStill() below already makes motion come out the same on every draw.
+  try {
+    const cdp = await page.createCDPSession();
+    await cdp.send('Emulation.setEmulatedMedia', { features: [
+      { name: 'hover', value: 'hover' }, { name: 'pointer', value: 'fine' },
+      { name: 'any-hover', value: 'hover' }, { name: 'any-pointer', value: 'fine' }
+    ] });
+  } catch (_) {}
+}
+
+// Every animation stopped at the moment worth seeing, so a picture of a page with motion is
+// the same picture every time (KNOWN-ISSUES 6). One that runs once is shown where it ends,
+// which is where the design rests. One that loops is shown halfway through a cycle, because
+// a repeating glow or pulse is usually invisible at its start, and a picture taken there
+// was a picture of nothing.
+export async function holdStill(page) {
+  await page.evaluate(() => {
+    if (!document.getAnimations) return;
+    for (const a of document.getAnimations()) {
+      try {
+        const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+        if (!t) continue;
+        if (Number.isFinite(t.endTime)) { a.currentTime = t.endTime; a.pause(); continue; }
+        const each = Number(t.duration) || 0;
+        a.pause();
+        a.currentTime = (Number(t.delay) || 0) + each / 2;
+      } catch (_) {}
+    }
+  }).catch(() => {});
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
 }
 
 // Drawn, in the sense a person means: loaded, its type laid out, and a moment for what
