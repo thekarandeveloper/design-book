@@ -1,0 +1,31 @@
+---
+// A person, as a photograph or their initials.
+
+interface Props {
+  name: string;
+  src?: string;
+  size?: number;
+}
+
+const { name, src, size = 40 } = Astro.props;
+const initials = name.split(/\s+/).filter(Boolean).map(w => w[0]).filter((_, i, all) => i === 0 || i === all.length - 1).join('').toUpperCase();
+---
+
+<span class="avatar" title={name} style={`width:${size}px;height:${size}px;font-size:${Math.max(11, Math.round(size * 0.38))}px`}>
+  {src ? <img src={src} alt={name} /> : initials}
+</span>
+
+<style>
+  .avatar {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    overflow: hidden;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--db-primary, #2E7BF6) 14%, var(--db-surface, #FFFFFF));
+    color: color-mix(in srgb, var(--db-primary, #2E7BF6) 40%, var(--db-text, #152233));
+    font-weight: 600;
+    line-height: 1;
+  }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+</style>

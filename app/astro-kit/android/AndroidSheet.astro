@@ -1,0 +1,16 @@
+---
+// A bottom sheet over the screen: a corner of 28 at the top, a handle, down to the edge.
+
+interface Props { title?: string; /** Dim what is behind it. */ dim?: boolean; }
+const { title, dim = true } = Astro.props;
+---
+
+<div class="over" data-dim={String(dim)}><div class="sheet"><i></i>{title && <b>{title}</b>}<slot /></div></div>
+
+<style>
+  .over { position: absolute; inset: 0; z-index: 8; display: flex; align-items: flex-end; }
+  .over[data-dim='true'] { background: rgb(0 0 0 / 0.32); }
+  .sheet { width: 100%; max-height: 88%; box-sizing: border-box; padding: 0 16px calc(var(--db-safe-bottom, 24px) + 16px); border-radius: 28px 28px 0 0; background: var(--db-surface, #FFFFFF); color: var(--db-text, #152233); }
+  i { display: block; width: 32px; height: 4px; margin: 16px auto; border-radius: 2px; background: color-mix(in srgb, var(--db-text, #152233) 40%, var(--db-surface, #FFFFFF)); }
+  b { display: block; margin-bottom: 12px; font-size: 22px; font-weight: 400; line-height: 28px; }
+</style>

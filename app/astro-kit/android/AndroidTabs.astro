@@ -1,0 +1,16 @@
+---
+// Material's tabs: 48 tall, sharing the width, with a 3 thick line under the one that is on.
+
+interface Props { items: string[]; active?: string; }
+const { items = [], active = items[0] } = Astro.props;
+---
+
+<div class="tabs">{items.map(i => <span data-on={String(i === active)}><b>{i}</b></span>)}</div>
+
+<style>
+  .tabs { display: flex; height: 48px; border-bottom: 1px solid var(--db-border, #D8E3EF); background: var(--db-surface, #FFFFFF); }
+  span { flex: 1; display: grid; place-items: center; }
+  b { position: relative; display: grid; place-items: center; height: 100%; color: var(--db-text-secondary, #4E6177); font-size: 14px; font-weight: 500; }
+  span[data-on='true'] b { color: color-mix(in srgb, var(--db-primary, #2E7BF6) 85%, var(--db-text, #152233)); }
+  span[data-on='true'] b::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--db-primary, #2E7BF6); }
+</style>

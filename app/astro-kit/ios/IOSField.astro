@@ -1,0 +1,25 @@
+---
+// A field on an iOS form, 52 tall with its name above it. For a settings list, use a row.
+
+interface Props { label: string; value?: string; placeholder?: string; hint?: string; error?: string; /** Being typed in. */ active?: boolean; secure?: boolean; }
+const { label, value = '', placeholder = '', hint, error, active = false, secure = false } = Astro.props;
+---
+
+<div class="field" data-active={String(active)} data-error={String(!!error)}>
+  <b>{label}</b>
+  <div class="box"><span data-empty={String(!value)}>{secure && value ? '•'.repeat(value.length) : value || placeholder}</span>{active && <i></i>}</div>
+  {(error || hint) && <small>{error || hint}</small>}
+</div>
+
+<style>
+  .field { display: grid; gap: 7px; color: var(--db-text, #152233); }
+  b { font-size: 15px; font-weight: 500; }
+  .box { display: flex; align-items: center; height: 52px; padding: 0 16px; border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-lg, 12px); background: var(--db-surface, #FFFFFF); font-size: 17px; }
+  span[data-empty='true'] { color: var(--db-text-secondary, #4E6177); }
+  i { width: 2px; height: 22px; margin-left: 1px; border-radius: 1px; background: var(--db-primary, #2E7BF6); }
+  .field[data-active='true'] .box { border: 1.5px solid var(--db-primary, #2E7BF6); }
+  .field[data-active='true'] span[data-empty='true'] { display: none; }
+  .field[data-error='true'] .box { border-color: var(--db-danger, #DC2626); }
+  small { color: var(--db-text-secondary, #4E6177); font-size: 13px; line-height: 1.35; }
+  .field[data-error='true'] small { color: color-mix(in srgb, var(--db-danger, #DC2626) 82%, var(--db-text, #152233)); }
+</style>

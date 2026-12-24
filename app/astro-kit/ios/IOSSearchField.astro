@@ -1,0 +1,21 @@
+---
+// The search field under a navigation bar: 36 tall, on the system's grey fill.
+
+import Icon from '../base/Icon.astro';
+
+interface Props { value?: string; placeholder?: string; /** Being typed in, with Cancel beside it. */ active?: boolean; }
+const { value = '', placeholder = 'Search', active = false } = Astro.props;
+---
+
+<div class="row">
+  <div class="field"><Icon name="magnifyingglass" size={17} /><span data-empty={String(!value)}>{value || placeholder}</span></div>
+  {active && <b>Cancel</b>}
+</div>
+
+<style>
+  .row { display: flex; align-items: center; gap: 12px; padding: 0 var(--db-ios-nav-x, 16px) 8px; }
+  .field { flex: 1; display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 9px; border-radius: 10px; background: color-mix(in srgb, var(--db-text, #152233) 8%, transparent); color: var(--db-text-secondary, #4E6177); font-size: 17px; }
+  span { color: var(--db-text, #152233); }
+  span[data-empty='true'] { color: var(--db-text-secondary, #4E6177); }
+  b { color: var(--db-primary, #2E7BF6); font-size: 17px; font-weight: 400; }
+</style>

@@ -1,0 +1,34 @@
+---
+// A question over the page. The buttons say what they do, so nobody has to read the
+// question twice to know which of Yes and No deletes something.
+
+import Heading from '../base/Heading.astro';
+import WebButton from './WebButton.astro';
+
+interface Props {
+  title: string;
+  body?: string;
+  action: string;
+  cancel?: string;
+  danger?: boolean;
+  width?: number;
+}
+
+const { title, body, action, cancel = 'Cancel', danger = false, width = 440 } = Astro.props;
+---
+
+<div class="over">
+  <div class="box" role="dialog" aria-label={title} style={`width:min(${width}px, 100%)`}>
+    <Heading size="card" text={title} />
+    {body && <p>{body}</p>}
+    <slot />
+    <div class="do"><WebButton label={cancel} kind="secondary" /><WebButton label={action} kind={danger ? 'danger' : 'primary'} /></div>
+  </div>
+</div>
+
+<style>
+  .over { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 0.45); }
+  .box { display: grid; gap: 12px; padding: 24px; border-radius: var(--db-radius-xl, 16px); background: var(--db-surface, #FFFFFF); color: var(--db-text, #152233); box-shadow: var(--db-shadow-lg, 0 18px 50px rgb(0 0 0 / 0.22)); }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.5; }
+  .do { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+</style>

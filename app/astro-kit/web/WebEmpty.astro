@@ -1,0 +1,24 @@
+---
+// What a page says before there is anything on it: what will be here, and how to start.
+
+import Heading from '../base/Heading.astro';
+import WebButton from './WebButton.astro';
+
+interface Props {
+  title: string;
+  body?: string;
+  action?: string;
+  /** Take whatever room is left at the bottom of the page. */
+  fill?: boolean;
+}
+
+const { title, body, action, fill = true } = Astro.props;
+---
+
+<div class="empty" data-fill={String(fill)}><div><Heading size="card" text={title} align="center" />{body && <p>{body}</p>}{action && <WebButton label={action} />}</div></div>
+
+<style>
+  .empty { display: grid; place-items: center; min-height: 280px; padding: 32px; border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-xl, 16px); }
+  .empty > div { display: grid; justify-items: center; gap: 10px; max-width: 380px; text-align: center; }
+  p { margin: 0 0 10px; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.5; }
+</style>

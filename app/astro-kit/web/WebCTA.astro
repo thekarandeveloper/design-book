@@ -1,0 +1,40 @@
+---
+// The last ask, for somebody who read to the end. The same action as the hero, in the same
+// words: a second offer here is a second decision.
+
+import Heading from '../base/Heading.astro';
+import WebButton from './WebButton.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title: string;
+  lead?: string;
+  action: string;
+  second?: string;
+  note?: string;
+  tone?: 'primary' | 'dark' | 'raised' | 'plain';
+  align?: 'left' | 'center';
+}
+
+const { title, lead, action, second, note, tone = 'primary', align = 'left' } = Astro.props;
+---
+
+<WebSection tone={tone}>
+  <div class="ask" data-align={align}>
+    <div class="words"><Heading text={title} align={align} measure={20} />{lead && <p>{lead}</p>}</div>
+    <div class="do">
+      <div class="buttons"><WebButton label={action} size="large" />{second && <WebButton label={second} size="large" kind="quiet" />}</div>
+      {note && <small>{note}</small>}
+    </div>
+  </div>
+</WebSection>
+
+<style>
+  .ask { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px 56px; flex-wrap: wrap; }
+  .ask[data-align='center'] { flex-direction: column; align-items: center; text-align: center; }
+  .words { display: grid; gap: 14px; }
+  p { margin: 0; max-width: 52ch; color: var(--db-text-secondary, #4E6177); font-size: 18px; line-height: 1.5; }
+  .do { display: grid; gap: 12px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+  small { color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+</style>

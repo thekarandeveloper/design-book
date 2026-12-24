@@ -1,0 +1,47 @@
+---
+// One thing it does, said properly: the words on one side and the product on the other.
+
+import Heading from '../base/Heading.astro';
+import Icon from '../base/Icon.astro';
+import Media from '../base/Media.astro';
+import WebButton from './WebButton.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title: string;
+  body?: string;
+  /** Short facts under the body. Three at most. */
+  points?: string[];
+  action?: string;
+  /** Which side the product is on. Turn it over from one section to the next. */
+  side?: 'left' | 'right';
+  media?: { src?: string; alt?: string; label?: string; ratio?: string };
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { title, body, points = [], action, side = 'right', media = {}, tone = 'plain' } = Astro.props;
+---
+
+<WebSection tone={tone}>
+  <div class="split" data-side={side}>
+    <div class="words">
+      <Heading text={title} measure={18} />
+      {body && <p>{body}</p>}
+      {points.length > 0 && <ul>{points.map(p => <li><Icon name="checkmark" size={18} />{p}</li>)}</ul>}
+      {action && <div><WebButton label={action} kind="secondary" after="arrow.right" /></div>}
+    </div>
+    <div class="shows"><slot><Media src={media.src} alt={media.alt} label={media.label || title} ratio={media.ratio || '4 / 3'} radius="var(--db-radius-2xl, 20px)" /></slot></div>
+  </div>
+</WebSection>
+
+<style>
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(28px, 5vw, 84px); align-items: center; }
+  .split[data-side='left'] { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .split[data-side='left'] .shows { order: -1; }
+  .words { display: grid; gap: 18px; }
+  .words p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 18px; line-height: 1.55; text-wrap: pretty; }
+  ul { display: grid; gap: 12px; margin: 4px 0; padding: 0; list-style: none; }
+  li { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; line-height: 1.4; }
+  li :global(svg) { flex: none; margin-top: 2px; color: var(--db-primary, #2E7BF6); }
+  @media (max-width: 819px) { .split[data-side] { grid-template-columns: minmax(0, 1fr); } .split[data-side='left'] .shows { order: 0; } }
+</style>

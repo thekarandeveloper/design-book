@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { nativeTokenLines } from './native.js';
+import { targetsFor, targetLines, targetsLine } from './targets.js';
 
 const START = '<!-- canvas:generated start -->';
 const END = '<!-- canvas:generated end -->';
@@ -67,7 +68,7 @@ in the \`design-book\` skill, which loads itself when there is designing to do.
 // line says so. `(board)` is the warning, and a long run of them is the thing to fix.
 // Every colour the native system already resolves to, so a value the board uses is only
 // called new when it really is.
-function nativeHexes(native) {
+export function nativeHexes(native) {
   const out = [];
   for (const r of (native && native.roles) || []) {
     for (const v of Object.values(r)) {
@@ -132,6 +133,45 @@ export function rulesBody(args) {
 
   if (board) {
     L.push(`The board is \`${board}\`.`);
+    L.push('');
+  }
+
+  // What the design is for, before anything about how. It is an instruction, so it says so.
+  const doc = args.doc || {};
+  const aims = targetLines(targetsFor(doc));
+  const apart = (sections || []).filter(b => doc.sectionTargets && doc.sectionTargets[b.id]);
+  if (aims.length || apart.length) {
+    L.push('### Design targets');
+    L.push('');
+    L.push('Set by the person whose board this is. Design to these, and check the result against each');
+    L.push('one before you say it is done.');
+    L.push('');
+    L.push(...aims);
+    for (const b of apart) {
+      L.push('');
+      L.push(`In the section **${b.name}**, instead: ${targetsLine(targetsFor(doc, b.id))}.`);
+      L.push('');
+      L.push(...targetLines(targetsFor(doc, b.id)).filter(l => l.startsWith('- ')));
+    }
+    L.push('');
+  }
+
+  // The project's system in the names the kit draws with. A web project's own names work in
+  // a page as well, but this is the short list, already sorted by what each one is for.
+  if (args.web && !(native && native.roles.length)) {
+    const w = args.web;
+    L.push('### Draw with these');
+    L.push('');
+    L.push(`Read from \`${w.file || 'what was set on the board'}\` and already on every page here, so the kit is in this`);
+    L.push(`project's own look with nothing to import. The project's own names work too, \`var(--name)\`.`);
+    L.push('Never type a colour, a font or a corner into a page: use a name from this list, or');
+    L.push('`color-mix()` of two of them. The check reports anything else.');
+    if (w.guessed) L.push('**The action colour is a guess.** This project does not name one. Ask, or set it on the board\'s Design system page.');
+    L.push('');
+    L.push('```');
+    for (const [k, v] of Object.entries(w.light)) L.push(`--db-${k}: ${v}${w.dark[k] && w.hasDark ? `   dark ${w.dark[k]}` : ''}   (${w.from[k] || 'worked out'})`);
+    for (const [k, v] of Object.entries({ ...w.size, ...Object.fromEntries(Object.entries(w.type.stacks).map(([k, v]) => [`--db-${k}`, v.slice(0, 80)])) })) L.push(`${k}: ${v}`);
+    L.push('```');
     L.push('');
   }
 
@@ -333,33 +373,29 @@ export function rulesBody(args) {
     L.push('');
   }
 
-  L.push('### Experiments');
+  L.push('### Making a page');
   L.push('');
-  L.push('The board is where a thing is tried before it is built. An experiment is an `.astro`');
-  // A folder with more than one board in it keeps each board's pages apart, so this says
-  // which folder is this board's rather than the one name that used to serve for all.
-  L.push(`file in \`.designbook/${pagesHome}/\`, and it appears on the board the moment it is saved. The`);
-  L.push('board compiles it itself, in every project, native or web, so a project needs no Astro');
-  L.push('of its own:');
+  L.push('The board is where a thing is tried before it is built. **Do not write a page from nothing:**');
+  L.push('there are about eighty finished parts and a dozen whole pages, already in this project\'s look.');
   L.push('');
-  L.push('```astro');
-  L.push('---');
-  L.push("import Screen from '@kit/base/Screen.astro';");
-  L.push("import Text from '@kit/base/Text.astro';");
-  L.push('---');
-  L.push('<Screen title="Hero, wide type" width={1440} height={900} group="hero">');
-  L.push('  <Text size={16}>...</Text>');
-  L.push('</Screen>');
+  L.push('```sh');
+  L.push('B="localhost:$(cat .designbook/.port)/__api"');
+  L.push('curl -s "$B/kit?kind=web"          # or ios, android, social: every part with its props');
+  L.push('curl -s $B/compose -d \'{"recipe":"landing","title":"Home","set":{"WebHero":{"title":"..."}}}\'');
+  L.push('curl -s $B/compose -d \'{"title":"Plans","blocks":[{"use":"web/WebNav","props":{"brand":"..."}}]}\'');
+  L.push('curl -s $B/compose -d \'{"pages":[{...},{...},{...}],"group":"hero"}\'   # options, side by side');
+  L.push('curl -s $B/check -d \'{"page":"exp:03-home"}\'     # contrast, cut off words, off system, targets');
   L.push('```');
   L.push('');
-  L.push('- One file per variation: `hero-a.astro`, `hero-b.astro`, `hero-c.astro`. The `group`');
-  L.push('  prop puts them side by side on the board.');
+  L.push(`Each call writes an ordinary \`.astro\` file in \`.designbook/${pagesHome}/\` and says if it compiled. Add`);
+  L.push('`"page":"exp:03-home"` to fill a frame that is already there. Then open the file and design:');
+  L.push('real words, the project\'s own pictures (`/@repo/path/in/repo.png`), and the one thing that makes');
+  L.push('this page this product\'s. A recipe left as it came is a template, not a design.');
+  L.push('');
   L.push('- Anything written twice becomes a part in `.designbook/parts/`, imported as');
-  L.push('  `@board/parts/Name.astro`, so a set of options shares one file and differs in one prop.');
-  L.push('- Use the colours and fonts above. An experiment nobody could ship is not an');
-  L.push('  experiment, it is a drawing.');
-  L.push('- Never change the live project to try something. That is what this folder is for.');
-  L.push('- When a variation wins, then it is built in the project, in the files listed above.');
+  L.push('  `@board/parts/Name.astro` and usable in compose as `"use":"parts/Name"`.');
+  L.push('- Never change the live project to try something. When a version wins, it is built in the');
+  L.push('  project, in the files listed above, out of the project\'s own components.');
 
   return L.join('\n');
 }

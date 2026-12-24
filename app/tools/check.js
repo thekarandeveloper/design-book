@@ -9,6 +9,7 @@
 import { withPage, brokenPage } from './chrome.js';
 
 import { AUDIT, refine } from './audit-fn.js';
+import { SYSTEM } from './system-check.js';
 export { AUDIT };
 
 // The longest one check may take. Checks run one after another, and one page that never
@@ -19,7 +20,7 @@ export const CHECK_LIMIT = 45000;
 // On the shared browser rather than one started for each check, which was a second or
 // three of every check spent opening Chrome. Its cache is off, so what is measured is the
 // page as it is now.
-export async function check({ url, width, height, grow, touch, screen, limit = CHECK_LIMIT }) {
+export async function check({ url, width, height, grow, touch, screen, system, limit = CHECK_LIMIT }) {
   return withPage({
     viewport: { width: Math.round(width), height: Math.round(height), deviceScaleFactor: 1 },
     fresh: true,
@@ -40,6 +41,12 @@ export async function check({ url, width, height, grow, touch, screen, limit = C
     const issues = await page.evaluate(AUDIT, { width, height, grow: !!grow, touch: !!touch, screen: screen === undefined ? !!grow : !!screen });
     // Contrast is settled from the pixels where the style alone cannot say: a gradient, a
     // photograph or a wash in a layer beside the words.
-    return refine(page, issues);
+    const found = await refine(page, issues);
+    // Whether it keeps to the project's own colours and faces and to the board's targets
+    // (system-check.js). Only for a page the board made: a live page is the project, and
+    // whatever it uses is the design system.
+    if (!system) return found;
+    const against = await page.evaluate(SYSTEM, { ...system, width, height }).catch(() => []);
+    return [...found, ...against];
   });
 }

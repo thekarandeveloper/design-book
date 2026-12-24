@@ -1,0 +1,57 @@
+---
+// What it does, a few at a time.
+//
+// `list` is the default because rows of words are read and a grid of six equal cards is
+// skipped. `lead` gives the first one twice the room, for when one of them is the reason
+// people come. Icons are optional and usually better left out.
+
+import Icon from '../base/Icon.astro';
+import Media from '../base/Media.astro';
+import Heading from '../base/Heading.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  items: { title: string; body: string; icon?: string; image?: string; label?: string }[];
+  layout?: 'list' | 'grid' | 'lead';
+  columns?: 2 | 3 | 4;
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { title, lead, items = [], layout = 'list', columns = 3, tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <div class="items" data-layout={layout} style={`--n:${columns}`}>
+    {items.map((it, i) => (
+      <article data-first={String(i === 0)}>
+        {(it.image || it.label) && <Media src={it.image} label={it.label} ratio={layout === 'lead' && i === 0 ? '16 / 9' : '4 / 3'} radius="var(--db-radius-lg, 12px)" />}
+        {it.icon && <span class="icon"><Icon name={it.icon} size={22} /></span>}
+        <Heading size="card" text={it.title} />
+        <p>{it.body}</p>
+      </article>
+    ))}
+  </div>
+</WebSection>
+
+<style>
+  .items { display: grid; gap: clamp(24px, 3vw, 44px) clamp(24px, 3vw, 40px); }
+  article { display: grid; gap: 8px; align-content: start; }
+  article p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.55; text-wrap: pretty; }
+  article :global(.media) { margin-bottom: 12px; }
+  .icon { color: var(--db-primary, #2E7BF6); margin-bottom: 6px; line-height: 0; }
+  .items[data-layout='grid'] { grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+  .items[data-layout='list'] { gap: 0; }
+  .items[data-layout='list'] article { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 32px; padding: 26px 0; border-top: 1px solid var(--db-border, #D8E3EF); }
+  .items[data-layout='list'] article :global(.media), .items[data-layout='list'] .icon { display: none; }
+  .items[data-layout='list'] :global(.heading) { font-size: 22px; }
+  .items[data-layout='list'] p { font-size: 17px; }
+  .items[data-layout='lead'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .items[data-layout='lead'] article[data-first='true'] { grid-column: 1 / -1; }
+  .items[data-layout='lead'] article[data-first='true'] :global(.heading) { font-size: clamp(22px, 2.2vw, 30px); }
+  @media (max-width: 819px) {
+    .items[data-layout], .items[data-layout='list'] article { grid-template-columns: minmax(0, 1fr); }
+    .items[data-layout='list'] article { gap: 8px; }
+  }
+</style>

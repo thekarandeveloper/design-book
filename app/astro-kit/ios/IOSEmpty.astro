@@ -1,0 +1,18 @@
+---
+// A screen with nothing on it yet: what will be here, and the button that starts it.
+
+import Icon from '../base/Icon.astro';
+import IOSButton from './IOSButton.astro';
+
+interface Props { title: string; body?: string; icon?: string; action?: string; }
+const { title, body, icon, action } = Astro.props;
+---
+
+<div class="empty">{icon && <span><Icon name={icon} size={44} weight={1.5} /></span>}<b>{title}</b>{body && <p>{body}</p>}{action && <IOSButton label={action} />}</div>
+
+<style>
+  .empty { display: grid; justify-items: center; gap: 8px; padding: 90px 40px; color: var(--db-text, #152233); text-align: center; }
+  span { margin-bottom: 8px; color: var(--db-text-secondary, #4E6177); }
+  b { font-size: 22px; font-weight: 700; }
+  p { margin: 0 0 14px; color: var(--db-text-secondary, #4E6177); font-size: 17px; line-height: 1.4; }
+</style>

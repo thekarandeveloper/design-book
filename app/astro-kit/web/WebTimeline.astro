@@ -1,0 +1,23 @@
+---
+// What happened, newest first: a changelog, an order's journey, a record's history.
+
+interface Props {
+  items: { title: string; when: string; body?: string; done?: boolean }[];
+}
+
+const { items = [] } = Astro.props;
+---
+
+<ol>{items.map(i => <li data-done={String(i.done ?? true)}><i></i><div><p><b>{i.title}</b><time>{i.when}</time></p>{i.body && <span>{i.body}</span>}</div></li>)}</ol>
+
+<style>
+  ol { display: grid; margin: 0; padding: 0; list-style: none; color: var(--db-text, #152233); }
+  li { position: relative; display: grid; grid-template-columns: 12px 1fr; gap: 16px; padding-bottom: 26px; }
+  li:not(:last-child)::before { content: ''; position: absolute; left: 5px; top: 18px; bottom: -4px; width: 2px; background: var(--db-border, #D8E3EF); }
+  i { width: 12px; height: 12px; margin-top: 5px; box-sizing: border-box; border: 2px solid var(--db-primary, #2E7BF6); border-radius: 50%; background: var(--db-primary, #2E7BF6); }
+  li[data-done='false'] i { border-color: color-mix(in srgb, var(--db-text, #152233) 30%, var(--db-surface, #FFFFFF)); background: var(--db-surface, #FFFFFF); }
+  p { display: flex; justify-content: space-between; gap: 16px; margin: 0; font-size: 16px; line-height: 1.4; }
+  b { font-weight: 550; }
+  time, span { color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.5; }
+  time { white-space: nowrap; }
+</style>

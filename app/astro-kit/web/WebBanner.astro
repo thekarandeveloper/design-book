@@ -1,0 +1,35 @@
+---
+// One line across the page: news at the top, or something that needs dealing with.
+
+import Icon from '../base/Icon.astro';
+
+interface Props {
+  text: string;
+  action?: string;
+  tone?: 'primary' | 'neutral' | 'success' | 'warning' | 'danger';
+  /** Rounded and inside the page, rather than across the top of it. */
+  inset?: boolean;
+}
+
+const { text, action, tone = 'primary', inset = false } = Astro.props;
+const glyph = { success: 'checkmark.circle', warning: 'exclamationmark.triangle', danger: 'exclamationmark.circle', neutral: 'info.circle' }[tone];
+---
+
+<div class="banner" data-tone={tone} data-inset={String(inset)} role="status">
+  {glyph && <Icon name={glyph} size={20} />}
+  <p>{text}</p>
+  {action && <a>{action}</a>}
+</div>
+
+<style>
+  .banner { --tone: var(--db-text-secondary, #4E6177); display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 48px; padding: 10px 20px; background: color-mix(in srgb, var(--tone) 12%, var(--db-surface, #FFFFFF)); color: var(--db-text, #152233); font-size: 15px; }
+  .banner[data-tone='primary'] { background: var(--db-primary, #2E7BF6); color: var(--db-on-primary, #FFFFFF); }
+  .banner[data-tone='success'] { --tone: var(--db-success, #059669); }
+  .banner[data-tone='warning'] { --tone: var(--db-warning, #D97706); }
+  .banner[data-tone='danger'] { --tone: var(--db-danger, #DC2626); }
+  .banner[data-inset='true'] { justify-content: flex-start; border-radius: var(--db-radius-lg, 12px); }
+  .banner[data-inset='true'] a { margin-left: auto; }
+  p { margin: 0; line-height: 1.4; }
+  .banner :global(svg) { flex: none; color: color-mix(in srgb, var(--tone) 75%, var(--db-text, #152233)); }
+  a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+</style>

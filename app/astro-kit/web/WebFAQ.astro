@@ -1,0 +1,33 @@
+---
+// The questions that stop somebody from going ahead, answered. The first one is open.
+
+import Icon from '../base/Icon.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  items: { q: string; a: string }[];
+  /** Open all of them, for a picture that has to show every answer. */
+  open?: boolean;
+  tone?: 'plain' | 'raised';
+}
+
+const { title = 'Questions', lead, items = [], open = false, tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <div class="list">
+    {items.map((it, i) => <details open={open || i === 0}><summary>{it.q}<Icon name="chevron.down" size={20} /></summary><p>{it.a}</p></details>)}
+  </div>
+</WebSection>
+
+<style>
+  .list { border-top: 1px solid var(--db-border, #D8E3EF); }
+  details { border-bottom: 1px solid var(--db-border, #D8E3EF); }
+  summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 64px; padding: 14px 0; font-size: 18px; font-weight: 550; list-style: none; cursor: pointer; }
+  summary::-webkit-details-marker { display: none; }
+  summary :global(svg) { flex: none; color: var(--db-text-secondary, #4E6177); transition: transform var(--db-duration, 200ms) var(--db-ease, ease); }
+  details[open] summary :global(svg) { transform: rotate(180deg); }
+  p { margin: 0 0 24px; max-width: 66ch; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.6; }
+</style>

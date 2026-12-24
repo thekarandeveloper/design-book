@@ -1,0 +1,50 @@
+---
+// Things to pick from: products, articles, places, courses.
+//
+// A card is one press, so it carries a picture, a name, and the one fact people choose by.
+// More than that and nobody can compare two of them.
+
+import Badge from '../base/Badge.astro';
+import Heading from '../base/Heading.astro';
+import Media from '../base/Media.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  items: { title: string; body?: string; image?: string; label?: string; price?: string; was?: string; meta?: string; badge?: string }[];
+  columns?: 2 | 3 | 4;
+  /** The shape of every picture. */
+  ratio?: string;
+  tone?: 'plain' | 'raised';
+}
+
+const { title, lead, items = [], columns = 4, ratio = '1', tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <div class="cards" style={`--n:${columns}`}>
+    {items.map(i => (
+      <article>
+        <div class="art"><Media src={i.image} alt={i.title} label={i.label || i.title} ratio={ratio} radius="var(--db-radius-xl, 16px)" />{i.badge && <span><Badge label={i.badge} /></span>}</div>
+        <div class="line"><Heading size="card" text={i.title} />{i.price && <p class="price">{i.was && <s>{i.was}</s>}{i.price}</p>}</div>
+        {i.body && <p>{i.body}</p>}
+        {i.meta && <p class="meta">{i.meta}</p>}
+      </article>
+    ))}
+  </div>
+</WebSection>
+
+<style>
+  .cards { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 32px 20px; }
+  article { display: grid; gap: 6px; align-content: start; }
+  .art { position: relative; margin-bottom: 8px; }
+  .art > span { position: absolute; left: 12px; top: 12px; }
+  .line { display: flex; justify-content: space-between; gap: 12px; }
+  .line :global(.heading) { font-size: 17px; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.45; }
+  .price { color: var(--db-text, #152233); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  s { margin-right: 6px; color: var(--db-text-secondary, #4E6177); font-weight: 400; }
+  .meta { font-size: 14px; }
+  @media (max-width: 1023px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>

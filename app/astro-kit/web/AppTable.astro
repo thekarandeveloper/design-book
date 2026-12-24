@@ -1,0 +1,56 @@
+---
+// Rows of records. Numbers sit on the right so they can be compared down the column.
+//
+// A cell is words, or `{badge, tone}` for a state, or `{person}` for somebody.
+
+import Avatar from '../base/Avatar.astro';
+import Badge from '../base/Badge.astro';
+
+interface Props {
+  columns: { label: string; align?: 'left' | 'right'; width?: string }[];
+  rows: (string | number | { badge: string; tone?: string } | { person: string; detail?: string; photo?: string })[][];
+  /** Said in place of the rows when there are none. */
+  empty?: string;
+  dense?: boolean;
+  /** Which row is picked, counted from 0. */
+  selected?: number;
+}
+
+const { columns = [], rows = [], empty = 'Nothing here yet.', dense = false, selected } = Astro.props;
+const number = c => c.align === 'right';
+---
+
+<div class="wrap" data-dense={String(dense)}>
+  <table>
+    <thead><tr>{columns.map(c => <th data-right={String(number(c))} style={c.width ? `width:${c.width}` : undefined}>{c.label}</th>)}</tr></thead>
+    <tbody>
+      {rows.length === 0 && <tr><td class="empty" colspan={columns.length}>{empty}</td></tr>}
+      {rows.map((r, n) => (
+        <tr aria-selected={n === selected ? 'true' : undefined}>
+          {r.map((c, i) => (
+            <td data-right={String(number(columns[i] || {}))}>
+              {c && typeof c === 'object' && 'badge' in c ? <Badge label={c.badge} tone={c.tone} />
+                : c && typeof c === 'object' && 'person' in c ? <span class="who"><Avatar name={c.person} src={c.photo} size={dense ? 24 : 32} /><span><b>{c.person}</b>{c.detail && <i>{c.detail}</i>}</span></span>
+                  : c}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .wrap { width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th { padding: 10px 20px; color: var(--db-text-secondary, #4E6177); font-size: 13.5px; font-weight: 550; text-align: left; white-space: nowrap; }
+  td { height: 56px; padding: 8px 20px; border-top: 1px solid var(--db-border, #D8E3EF); }
+  .wrap[data-dense='true'] td { height: 40px; padding-block: 4px; font-size: 14px; }
+  [data-right='true'] { text-align: right; font-variant-numeric: tabular-nums; }
+  tr[aria-selected='true'] td { background: color-mix(in srgb, var(--db-primary, #2E7BF6) 8%, transparent); }
+  .who { display: flex; align-items: center; gap: 10px; }
+  .who > span:last-child { display: grid; }
+  b { font-weight: 550; }
+  i { font-style: normal; color: var(--db-text-secondary, #4E6177); font-size: 13.5px; }
+  .empty { height: 160px; text-align: center; color: var(--db-text-secondary, #4E6177); }
+</style>

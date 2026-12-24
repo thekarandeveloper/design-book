@@ -1,0 +1,65 @@
+---
+// A button on a web page.
+//
+// It says what happens next in the words of the thing itself: "Start your first week", not
+// "Submit". One `primary` in view at a time; the choice beside it is `quiet`.
+
+import Icon from '../base/Icon.astro';
+
+interface Props {
+  label: string;
+  kind?: 'primary' | 'secondary' | 'quiet' | 'danger';
+  size?: 'small' | 'normal' | 'large';
+  icon?: string;
+  /** An icon after the words, for a link that goes somewhere. */
+  after?: string;
+  full?: boolean;
+  disabled?: boolean;
+  /** Draw it as it looks under the pointer or while it works, for a frame that shows states. */
+  state?: 'rest' | 'hover' | 'focus' | 'busy';
+}
+
+const { label, kind = 'primary', size = 'normal', icon, after, full = false, disabled = false, state = 'rest' } = Astro.props;
+const glyph = size === 'small' ? 16 : 18;
+---
+
+<button type="button" class="button" data-kind={kind} data-size={size} data-full={String(full)} data-state={state} disabled={disabled}>
+  {state === 'busy' ? <span class="busy" aria-hidden="true"></span> : icon && <Icon name={icon} size={glyph} />}
+  <span>{label}</span>
+  {after && <Icon name={after} size={glyph} />}
+</button>
+
+<style>
+  .button {
+    --fill: var(--db-primary, #2E7BF6);
+    --ink: var(--db-on-primary, #FFFFFF);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 20px;
+    border: 1px solid transparent;
+    border-radius: var(--db-button-radius, var(--db-radius-lg, 12px));
+    background: var(--fill);
+    color: var(--ink);
+    font: 600 16px/1.2 var(--db-font, system-ui, sans-serif);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--db-duration, 160ms) var(--db-ease, ease), transform 120ms ease;
+  }
+  .button[data-size='small'] { min-height: 36px; padding: 0 14px; font-size: 14px; }
+  .button[data-size='large'] { min-height: 54px; padding: 0 28px; font-size: 17px; }
+  .button[data-full='true'] { width: 100%; }
+  .button[data-kind='danger'] { --fill: var(--db-danger, #DC2626); --ink: var(--db-on-danger, #FFFFFF); }
+  .button[data-kind='secondary'] { --fill: var(--db-surface, #FFFFFF); --ink: var(--db-text, #152233); border-color: var(--db-border, #D8E3EF); }
+  .button[data-kind='quiet'] { --fill: transparent; --ink: var(--db-text, #152233); }
+  .button:hover:not(:disabled), .button[data-state='hover'] { background: color-mix(in srgb, var(--fill) 88%, var(--db-text, #152233)); }
+  .button[data-kind='quiet']:hover, .button[data-kind='quiet'][data-state='hover'] { background: color-mix(in srgb, var(--db-text, #152233) 7%, transparent); }
+  .button:active:not(:disabled) { transform: scale(0.98); }
+  .button:focus-visible, .button[data-state='focus'] { outline: 2px solid var(--db-ring, var(--db-primary, #2E7BF6)); outline-offset: 2px; }
+  .button:disabled { opacity: 0.45; cursor: default; }
+  .busy { width: 16px; height: 16px; border: 2px solid color-mix(in srgb, var(--ink) 35%, transparent); border-top-color: var(--ink); border-radius: 50%; animation: turn 0.8s linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { .button { transition: none; } .busy { animation: none; } }
+</style>

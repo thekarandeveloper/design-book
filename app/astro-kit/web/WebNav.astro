@@ -1,0 +1,52 @@
+---
+// The bar at the top of a website: the name, a few places to go, and one thing to do.
+//
+// Below 820 wide the links become a menu button, because five links on a phone is a bar
+// nobody can press.
+
+import Icon from '../base/Icon.astro';
+import WebButton from './WebButton.astro';
+
+interface Props {
+  brand: string;
+  /** The project's own logo file, `/@repo/public/logo.svg`. The name is written when there is none. */
+  logo?: string;
+  links?: string[];
+  /** Which of the links this page is. */
+  active?: string;
+  /** The one button at the end. */
+  action?: string;
+  /** The quieter one before it, usually "Sign in". */
+  second?: string;
+  /** Lets whatever is behind it show, for a bar over a picture. */
+  clear?: boolean;
+}
+
+const { brand, logo, links = [], active, action, second, clear = false } = Astro.props;
+---
+
+<header class="bar" data-clear={String(clear)}>
+  <div class="in">
+    <a class="brand">{logo ? <img src={logo} alt={brand} /> : brand}</a>
+    <nav>{links.map(l => <a aria-current={l === active ? 'page' : undefined}>{l}</a>)}</nav>
+    <div class="do">
+      {second && <a class="second">{second}</a>}
+      {action && <WebButton label={action} size="small" />}
+      {links.length > 0 && <button type="button" class="menu" aria-label="Menu"><Icon name="line.3.horizontal" size={22} /></button>}
+    </div>
+  </div>
+</header>
+
+<style>
+  .bar { position: sticky; top: 0; z-index: 3; background: var(--db-background, #FFFFFF); border-bottom: 1px solid var(--db-border, #D8E3EF); padding: 0 var(--db-page-x, clamp(20px, 5.5vw, 80px)); }
+  .bar[data-clear='true'] { position: absolute; left: 0; right: 0; background: transparent; border-color: transparent; }
+  .in { display: flex; align-items: center; gap: 36px; height: 68px; max-width: var(--db-page-max, 1280px); margin: 0 auto; }
+  .brand { font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--db-text, #152233); white-space: nowrap; }
+  .brand img { display: block; height: 26px; width: auto; }
+  nav { display: flex; gap: 26px; }
+  nav a, .second { color: var(--db-text-secondary, #4E6177); font-size: 15px; font-weight: 500; white-space: nowrap; }
+  nav a[aria-current] { color: var(--db-text, #152233); }
+  .do { display: flex; align-items: center; gap: 18px; margin-left: auto; }
+  .menu { display: none; width: 44px; height: 44px; margin-right: -11px; padding: 0; place-items: center; border: 0; background: transparent; color: var(--db-text, #152233); }
+  @media (max-width: 819px) { nav, .second { display: none; } .menu { display: grid; } .in { height: 60px; } .do { gap: 6px; } }
+</style>

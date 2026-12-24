@@ -1,0 +1,37 @@
+---
+// The end of the page. It runs to the bottom edge of the frame, so put it last.
+
+interface Props {
+  brand: string;
+  /** One line about what this is. */
+  line?: string;
+  columns?: { title: string; links: string[] }[];
+  /** The legal line: the company, the year, the city. */
+  legal?: string;
+}
+
+const { brand, line, columns = [], legal } = Astro.props;
+---
+
+<footer>
+  <div class="in">
+    <div class="top">
+      <div class="who"><b>{brand}</b>{line && <p>{line}</p>}</div>
+      {columns.map(c => <nav aria-label={c.title}><h2>{c.title}</h2>{c.links.map(l => <a>{l}</a>)}</nav>)}
+    </div>
+    {legal && <p class="legal">{legal}</p>}
+  </div>
+</footer>
+
+<style>
+  footer { padding: 56px var(--db-page-x, clamp(20px, 5.5vw, 80px)) 32px; border-top: 1px solid var(--db-border, #D8E3EF); background: var(--db-background, #FFFFFF); color: var(--db-text, #152233); }
+  .in { max-width: var(--db-page-max, 1280px); margin: 0 auto; display: grid; gap: 48px; }
+  .top { display: flex; flex-wrap: wrap; gap: 36px 72px; }
+  .who { flex: 1 1 260px; }
+  .who b { font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 20px; letter-spacing: -0.02em; }
+  .who p { max-width: 32ch; margin: 10px 0 0; color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.5; }
+  nav { display: grid; gap: 12px; align-content: start; }
+  h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; }
+  a, .legal { color: var(--db-text-secondary, #4E6177); font-size: 15px; }
+  .legal { margin: 0; font-size: 13px; }
+</style>

@@ -1,0 +1,22 @@
+---
+// Panels side by side. `widths` is how they share the line: "2 1" is two thirds and one.
+
+interface Props {
+  widths?: string;
+  gap?: number;
+  /** Stay side by side on a phone, for two small cards. Otherwise they stack there. */
+  keep?: boolean;
+  /** Take whatever room is left at the bottom of the page. */
+  fill?: boolean;
+}
+
+const { widths = '1 1', gap = 20, keep = false, fill = false } = Astro.props;
+const columns = widths.trim().split(/\s+/).map(n => `minmax(0, ${Number(n) || 1}fr)`).join(' ');
+---
+
+<div class="grid" data-fill={String(fill)} data-keep={String(keep)} style={`--c:${columns};gap:${gap}px`}><slot /></div>
+
+<style>
+  .grid { display: grid; grid-template-columns: var(--c); }
+  @media (max-width: 819px) { .grid[data-keep="false"] { grid-template-columns: minmax(0, 1fr); } }
+</style>

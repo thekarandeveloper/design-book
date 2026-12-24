@@ -1,0 +1,65 @@
+---
+// One band of a web page: its ground, its side margins, and the heading over what is in it.
+//
+// Every other section here is built on it, so the space between two sections is one decision
+// (`--db-section-y`) and not a number each of them picked. `tone` repaints the whole band,
+// buttons and cards in it included, from the project's own colours.
+
+import Heading from '../base/Heading.astro';
+
+interface Props {
+  title?: string;
+  /** One or two sentences under the title. */
+  lead?: string;
+  align?: 'left' | 'center';
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+  /** How far apart the bands are. */
+  space?: 'none' | 'small' | 'normal' | 'large';
+  /** Edge to edge, for a table or a picture that wants the width. */
+  wide?: boolean;
+  id?: string;
+}
+
+const { title, lead, align = 'left', tone = 'plain', space = 'normal', wide = false, id } = Astro.props;
+---
+
+<section class="band" data-tone={tone} data-space={space} id={id}>
+  <div class="in" data-wide={String(wide)}>
+    {(title || lead) && (
+      <header data-align={align}>
+        {title && <Heading text={title} align={align} measure={24} />}
+        {lead && <p>{lead}</p>}
+      </header>
+    )}
+    <slot />
+  </div>
+</section>
+
+<style>
+  .band { --y: var(--db-section-y, clamp(56px, 7vw, 104px)); padding: var(--y) var(--db-page-x, clamp(20px, 5.5vw, 80px)); }
+  .band[data-space='none'] { padding-block: 0; }
+  .band[data-space='small'] { padding-block: calc(var(--y) * 0.45); }
+  .band[data-space='large'] { padding-block: calc(var(--y) * 1.35); }
+  .in { display: grid; gap: clamp(28px, 3.4vw, 52px); width: 100%; max-width: var(--db-page-max, 1280px); margin-inline: auto; color: var(--db-text, #152233); }
+  .in > :global(*) { min-width: 0; }
+  .in[data-wide='true'] { max-width: none; }
+  header { display: grid; gap: 14px; }
+  header[data-align='center'] { justify-items: center; text-align: center; }
+  header p { margin: 0; max-width: 58ch; color: var(--db-text-secondary, #4E6177); font-size: clamp(16px, 1.35vw, 19px); line-height: 1.55; text-wrap: pretty; }
+
+  .band[data-tone='raised'] { background: var(--db-surface-raised, #F7FAFD); }
+  /* The band holds the two colours, and what is inside swaps them. One element cannot do
+     both: a variable written in terms of itself is no variable at all. */
+  .band[data-tone='primary'] { --paint: var(--db-primary, #2E7BF6); --ink: var(--db-on-primary, #FFFFFF); background: var(--paint); }
+  .band[data-tone='dark'] { --paint: var(--db-text, #152233); --ink: var(--db-background, #FFFFFF); background: var(--paint); }
+  .band[data-tone='primary'] > .in,
+  .band[data-tone='dark'] > .in {
+    --db-text: var(--ink);
+    --db-text-secondary: color-mix(in srgb, var(--ink) 80%, var(--paint));
+    --db-text-muted: color-mix(in srgb, var(--ink) 70%, var(--paint));
+    --db-surface: color-mix(in srgb, var(--ink) 9%, var(--paint));
+    --db-surface-raised: color-mix(in srgb, var(--ink) 14%, var(--paint));
+    --db-border: color-mix(in srgb, var(--ink) 22%, var(--paint));
+  }
+  .band[data-tone='primary'] > .in { --db-primary: var(--ink); --db-on-primary: var(--paint); }
+</style>

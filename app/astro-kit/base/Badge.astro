@@ -1,0 +1,37 @@
+---
+// A short state beside a name: Paid, Late, New.
+//
+// It always carries a word. A coloured dot alone says nothing to somebody who does not see
+// the colour, and nothing to anybody the first time.
+
+interface Props {
+  label: string;
+  tone?: 'neutral' | 'primary' | 'success' | 'warning' | 'danger';
+}
+
+const { label, tone = 'neutral' } = Astro.props;
+---
+
+<span class="badge" data-tone={tone}>{label}</span>
+
+<style>
+  .badge {
+    --tone: var(--db-text-secondary, #4E6177);
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: var(--db-radius-full, 999px);
+    /* The word is mixed towards the page's ink so an amber or a light green can be read. */
+    color: color-mix(in srgb, var(--tone) 62%, var(--db-text, #152233));
+    background: color-mix(in srgb, var(--tone) 13%, var(--db-surface, #FFFFFF));
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .badge[data-tone='primary'] { --tone: var(--db-primary, #2E7BF6); }
+  .badge[data-tone='success'] { --tone: var(--db-success, #059669); }
+  .badge[data-tone='warning'] { --tone: var(--db-warning, #D97706); }
+  .badge[data-tone='danger'] { --tone: var(--db-danger, #DC2626); }
+</style>

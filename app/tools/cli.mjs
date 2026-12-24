@@ -252,7 +252,8 @@ async function serve(given, flags) {
   }
   if (!port) {
     try { proc.kill(); } catch (_) {}
-    fail(`the board server did not answer in 60s${detach ? `; its log is ${log}` : ''}`);
+    const said = detach ? String(fs.readFileSync(log, 'utf8')).split('\n').find(l => /error/i.test(l) && !/^error when starting/.test(l)) : '';
+    fail(`the board server ${exited ? 'stopped before it answered' : 'did not answer in 60s'}${said ? `: ${said.trim()}` : ''}${detach ? `\nits log is ${log}` : ''}`);
   }
 
   console.log(`port ${port}`);

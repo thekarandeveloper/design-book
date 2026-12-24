@@ -1,0 +1,71 @@
+---
+// The first thing on a page: what it is, who it is for, and the one thing to do.
+//
+// The headline carries it. Under nine words, the result and not the category, and the real
+// product beside or under it. Put a picture in `media`, or anything else in the slot.
+
+import Heading from '../base/Heading.astro';
+import Media from '../base/Media.astro';
+import WebButton from './WebButton.astro';
+
+interface Props {
+  title: string;
+  lead?: string;
+  action?: string;
+  second?: string;
+  /** The line under the buttons that takes away the last doubt: "Free for one person. No card." */
+  note?: string;
+  /** `split` puts the product beside the words, `stack` under them, `plain` shows words only,
+   *  `cover` puts the words on the picture. */
+  layout?: 'split' | 'stack' | 'plain' | 'cover';
+  media?: { src?: string; alt?: string; label?: string; ratio?: string };
+}
+
+const { title, lead, action, second, note, layout = 'split', media = {} } = Astro.props;
+const shows = layout !== 'plain';
+---
+
+<section class="hero" data-layout={layout}>
+  <div class="in">
+    <div class="words">
+      <Heading size="display" text={title} align={layout === 'stack' ? 'center' : 'left'} measure={layout === 'split' ? 14 : 18} />
+      {lead && <p class="lead">{lead}</p>}
+      {(action || second) && (
+        <div class="do">
+          {action && <WebButton label={action} size="large" />}
+          {second && <WebButton label={second} size="large" kind="quiet" after="arrow.right" />}
+        </div>
+      )}
+      {note && <p class="note">{note}</p>}
+    </div>
+    {shows && (
+      <div class="shows">
+        <slot><Media ratio={media.ratio || (layout === 'split' ? '5 / 5.4' : '16 / 9')} src={media.src} alt={media.alt} label={media.label || 'The product, as it really looks'} radius={layout === 'cover' ? 0 : 'var(--db-radius-2xl, 20px)'} /></slot>
+      </div>
+    )}
+  </div>
+</section>
+
+<style>
+  .hero { position: relative; padding: clamp(44px, 6vw, 88px) var(--db-page-x, clamp(20px, 5.5vw, 80px)); }
+  .in { display: grid; gap: clamp(32px, 4.5vw, 72px); align-items: center; max-width: var(--db-page-max, 1280px); margin: 0 auto; }
+  .words { display: grid; gap: 22px; }
+  .lead { margin: 0; max-width: 50ch; color: var(--db-text-secondary, #4E6177); font-size: clamp(17px, 1.5vw, 21px); line-height: 1.5; text-wrap: pretty; }
+  .do { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .note { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+  .hero[data-layout='split'] .in { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+  .hero[data-layout='stack'] .words { justify-items: center; text-align: center; }
+  .hero[data-layout='stack'] .do { justify-content: center; }
+  .hero[data-layout='cover'] { display: grid; align-items: end; min-height: clamp(520px, 52vw, 760px); }
+  .hero[data-layout='cover'] .in { width: 100%; }
+  .hero[data-layout='cover'] .shows { position: absolute; inset: 0; z-index: 0; }
+  .hero[data-layout='cover'] .shows :global(.media) { height: 100%; aspect-ratio: auto !important; }
+  /* Words on a photograph need ground of their own: a photograph is light somewhere. */
+  .hero[data-layout='cover'] .words { position: relative; z-index: 1; max-width: 640px; padding: 32px; border-radius: var(--db-radius-2xl, 20px); background: var(--db-surface, #FFFFFF); }
+  .hero[data-layout='cover'] :global(.heading) { font-size: clamp(32px, 3.6vw, 52px); }
+  @media (max-width: 819px) {
+    .hero[data-layout='split'] .in { grid-template-columns: 1fr; }
+    .do :global(.button) { width: 100%; }
+    .do { width: 100%; }
+  }
+</style>

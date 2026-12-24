@@ -1,0 +1,25 @@
+---
+// One number on a card, with what it is and, if there is one, its recent shape.
+
+import Chart from '../base/Chart.astro';
+
+interface Props { label: string; value: string; note?: string; trend?: number[]; chart?: 'spark' | 'bar'; }
+const { label, value, note, trend, chart = 'spark' } = Astro.props;
+const data = (trend || []).map((v, i) => ({ label: String(i + 1), value: v }));
+---
+
+<div class="stat">
+  <span>{label}</span><b>{value}</b>{note && <p>{note}</p>}
+  {data.length > 0 && <div class="shape">{chart === 'spark' ? <Chart kind="spark" data={data} width={300} height={60} /> : <div class="bars">{data.map((d, i) => <i data-last={String(i === data.length - 1)} style={`height:${Math.max(6, (100 * d.value) / Math.max(...data.map(x => x.value), 1))}%`}></i>)}</div>}</div>}
+</div>
+
+<style>
+  .stat { display: grid; gap: 4px; align-content: start; min-width: 0; padding: 16px; border-radius: var(--db-radius-xl, 16px); background: var(--db-surface, #FFFFFF); color: var(--db-text, #152233); }
+  span, p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.35; }
+  p { font-size: 13px; }
+  b { font-size: 28px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; }
+  .shape { margin-top: 10px; }
+  .bars { display: flex; align-items: flex-end; gap: 5px; height: 56px; }
+  .bars i { flex: 1; border-radius: 3px 3px 0 0; background: color-mix(in srgb, var(--db-primary, #2E7BF6) 30%, var(--db-surface, #FFFFFF)); }
+  .bars i[data-last='true'] { background: var(--db-primary, #2E7BF6); }
+</style>

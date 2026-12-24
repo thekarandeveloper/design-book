@@ -1,0 +1,24 @@
+---
+// A system alert over the screen: 270 wide, two buttons side by side, the safe one in bold.
+
+interface Props { title: string; body?: string; action: string; cancel?: string; danger?: boolean; }
+const { title, body, action, cancel = 'Cancel', danger = false } = Astro.props;
+---
+
+<div class="over"><div class="box" role="alertdialog" aria-label={title}>
+  <div class="say"><b>{title}</b>{body && <p>{body}</p>}</div>
+  <div class="do">{cancel && <span class="safe">{cancel}</span>}<span data-danger={String(danger)}>{action}</span></div>
+</div></div>
+
+<style>
+  .over { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; background: rgb(0 0 0 / 0.3); }
+  .box { width: 270px; overflow: hidden; border-radius: 14px; background: var(--db-surface, #FFFFFF); color: var(--db-text, #152233); text-align: center; }
+  .say { display: grid; gap: 4px; padding: 19px 16px; }
+  b { font-size: 17px; font-weight: 600; line-height: 1.3; }
+  p { margin: 0; font-size: 13px; line-height: 1.35; }
+  .do { display: flex; border-top: 0.5px solid var(--db-border, #D8E3EF); }
+  .do span { flex: 1; display: grid; place-items: center; min-height: 44px; color: var(--db-primary, #2E7BF6); font-size: 17px; }
+  .do span + span { border-left: 0.5px solid var(--db-border, #D8E3EF); }
+  .safe { font-weight: 600; }
+  .do span[data-danger='true'] { color: var(--db-danger, #DC2626); }
+</style>

@@ -1,0 +1,16 @@
+---
+// Material's switch: 52 by 32, and the knob grows when it is on, which iOS's never does.
+
+interface Props { on?: boolean; disabled?: boolean; }
+const { on = false, disabled = false } = Astro.props;
+---
+
+<span class="switch" role="switch" aria-checked={String(on)} data-on={String(on)} data-off={String(disabled)}><i></i></span>
+
+<style>
+  .switch { display: inline-flex; align-items: center; flex: none; width: 52px; height: 32px; padding: 0 6px; box-sizing: border-box; border: 2px solid color-mix(in srgb, var(--db-text, #152233) 45%, var(--db-surface, #FFFFFF)); border-radius: 16px; background: var(--db-surface-raised, #F7FAFD); }
+  i { width: 16px; height: 16px; border-radius: 50%; background: color-mix(in srgb, var(--db-text, #152233) 45%, var(--db-surface, #FFFFFF)); }
+  .switch[data-on='true'] { justify-content: flex-end; padding: 0 2px; border-color: var(--db-primary, #2E7BF6); background: var(--db-primary, #2E7BF6); }
+  .switch[data-on='true'] i { width: 24px; height: 24px; background: var(--db-on-primary, #FFFFFF); }
+  .switch[data-off='true'] { opacity: 0.4; }
+</style>

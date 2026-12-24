@@ -1,0 +1,24 @@
+---
+// A Material outlined field: 56 tall, its name cut into the line once there is a value.
+
+interface Props { label: string; value?: string; hint?: string; error?: string; active?: boolean; }
+const { label, value = '', hint, error, active = false } = Astro.props;
+---
+
+<div class="field" data-active={String(active)} data-error={String(!!error)} data-up={String(active || !!value)}>
+  <div class="box"><span class="name">{label}</span><span>{value}</span>{active && <i></i>}</div>
+  {(error || hint) && <small>{error || hint}</small>}
+</div>
+
+<style>
+  .field { --line: color-mix(in srgb, var(--db-text, #152233) 45%, var(--db-surface, #FFFFFF)); display: grid; gap: 4px; color: var(--db-text, #152233); }
+  .field[data-active='true'] { --line: var(--db-primary, #2E7BF6); }
+  .field[data-error='true'] { --line: var(--db-danger, #DC2626); }
+  .box { position: relative; display: flex; align-items: center; height: 56px; padding: 0 16px; border: 1px solid var(--line); border-radius: 4px; font-size: 16px; }
+  .field[data-active='true'] .box { box-shadow: inset 0 0 0 1px var(--line); }
+  .name { color: var(--db-text-secondary, #4E6177); }
+  .field[data-up='true'] .name { position: absolute; left: 12px; top: -8px; padding: 0 4px; background: var(--db-field-ground, var(--db-background, #FFFFFF)); color: color-mix(in srgb, var(--line) 80%, var(--db-text, #152233)); font-size: 12px; line-height: 16px; }
+  i { width: 2px; height: 22px; background: var(--line); }
+  small { padding: 0 16px; color: var(--db-text-secondary, #4E6177); font-size: 12px; line-height: 16px; }
+  .field[data-error='true'] small { color: color-mix(in srgb, var(--db-danger, #DC2626) 82%, var(--db-text, #152233)); }
+</style>

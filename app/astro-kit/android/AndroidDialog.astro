@@ -1,0 +1,18 @@
+---
+// A Material dialog: a corner of 28, the words on the left, text buttons at the end.
+
+import AndroidButton from './AndroidButton.astro';
+
+interface Props { title: string; body?: string; action: string; cancel?: string; }
+const { title, body, action, cancel = 'Cancel' } = Astro.props;
+---
+
+<div class="over"><div class="box" role="alertdialog" aria-label={title}><b>{title}</b>{body && <p>{body}</p>}<slot /><div class="do">{cancel && <AndroidButton variant="text" label={cancel} />}<AndroidButton variant="text" label={action} /></div></div></div>
+
+<style>
+  .over { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.32); }
+  .box { display: grid; gap: 16px; width: 100%; max-width: 312px; box-sizing: border-box; padding: 24px; border-radius: 28px; background: var(--db-surface, #FFFFFF); color: var(--db-text, #152233); }
+  b { font-size: 24px; font-weight: 400; line-height: 32px; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 14px; line-height: 20px; }
+  .do { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+</style>

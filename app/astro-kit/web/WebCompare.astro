@@ -1,0 +1,52 @@
+---
+// This against the other way of doing it, row by row.
+//
+// Fair or not at all: include a row the other side wins and the rest is believed.
+
+import Icon from '../base/Icon.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  /** The columns after the names of the rows. */
+  columns: string[];
+  /** Each cell is words, or true or false for a mark. */
+  rows: { label: string; cells: (string | boolean)[] }[];
+  /** Which column is this product, or the plan to pick, counted from 0. */
+  ours?: number;
+  tone?: 'plain' | 'raised';
+}
+
+const { title, lead, columns = [], rows = [], ours = 0, tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <div class="scroll">
+    <table>
+      <thead><tr><th></th>{columns.map((c, i) => <th data-ours={String(i === ours)}>{c}</th>)}</tr></thead>
+      <tbody>
+        {rows.map(r => (
+          <tr><th scope="row">{r.label}</th>
+            {r.cells.map((c, i) => (
+              <td data-ours={String(i === ours)}>
+                {c === true ? <span class="yes" aria-label="Yes"><Icon name="checkmark" size={20} /></span> : c === false ? <span class="no">No</span> : c}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</WebSection>
+
+<style>
+  .scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 16px; }
+  th, td { padding: 17px 20px; text-align: left; border-bottom: 1px solid var(--db-border, #D8E3EF); vertical-align: top; }
+  thead th { font-size: 17px; font-weight: 650; }
+  tbody th { padding-left: 0; font-weight: 500; }
+  td { color: var(--db-text-secondary, #4E6177); }
+  [data-ours='true'] { background: color-mix(in srgb, var(--db-primary, #2E7BF6) 7%, transparent); color: var(--db-text, #152233); }
+  .yes { color: var(--db-primary, #2E7BF6); line-height: 0; }
+</style>

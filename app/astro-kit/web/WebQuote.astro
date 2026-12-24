@@ -1,0 +1,40 @@
+---
+// What a customer said, with who they are.
+//
+// One real person at full size says more than nine cards of praise. Give several and they
+// sit in a row; give one and it is the section. Never write one: an invented quote on a
+// board gets shipped.
+
+import Avatar from '../base/Avatar.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  items: { quote: string; name: string; role?: string; photo?: string }[];
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { title, items = [], tone = 'raised' } = Astro.props;
+---
+
+<WebSection title={title} tone={tone}>
+  <div class="quotes" data-one={String(items.length === 1)}>
+    {items.map(i => (
+      <figure>
+        <blockquote>{i.quote}</blockquote>
+        <figcaption><Avatar name={i.name} src={i.photo} size={44} /><span><b>{i.name}</b>{i.role && <em>{i.role}</em>}</span></figcaption>
+      </figure>
+    ))}
+  </div>
+</WebSection>
+
+<style>
+  .quotes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 32px; }
+  figure { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; margin: 0; }
+  blockquote { margin: 0; font-size: 18px; line-height: 1.5; text-wrap: pretty; }
+  .quotes[data-one='true'] blockquote { max-width: 24em; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: clamp(24px, 2.8vw, 40px); line-height: 1.25; letter-spacing: -0.02em; }
+  figcaption { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+  figcaption span { display: grid; gap: 2px; }
+  b { font-weight: 600; }
+  em { font-style: normal; color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+</style>

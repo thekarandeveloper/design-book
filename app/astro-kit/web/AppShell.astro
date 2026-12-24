@@ -1,0 +1,74 @@
+---
+// A web app's window: the places down the side, the page in the middle, both full height.
+//
+// It fills the frame and the page scrolls inside it, so do not set `grow` on the Screen.
+// Below 820 wide the side goes away and the same places sit along the bottom.
+
+import Avatar from '../base/Avatar.astro';
+import Icon from '../base/Icon.astro';
+
+interface Props {
+  brand: string;
+  /** A `section` starts a new group with that name over it. */
+  nav: { label: string; icon?: string; count?: number; section?: string }[];
+  active?: string;
+  /** Who is signed in, at the foot of the side. */
+  user?: { name: string; detail?: string; photo?: string };
+  /** The page's title, beside its actions. */
+  title?: string;
+  /** How wide the side is. */
+  side?: number;
+}
+
+const { brand, nav = [], active, user, title, side = 248 } = Astro.props;
+---
+
+<div class="app" style={`--side:${side}px`}>
+  <aside>
+    <b class="brand">{brand}</b>
+    <nav>
+      {nav.map(n => (<>
+        {n.section && <h2>{n.section}</h2>}
+        <a aria-current={n.label === active ? 'page' : undefined}>{n.icon && <Icon name={n.icon} size={19} />}<span>{n.label}</span>{n.count != null && <em>{n.count}</em>}</a>
+      </>))}
+    </nav>
+    {user && <div class="user"><Avatar name={user.name} src={user.photo} size={34} /><span><b>{user.name}</b>{user.detail && <i>{user.detail}</i>}</span></div>}
+  </aside>
+  <main>
+    {(title || Astro.slots.has('actions')) && <header>{title && <h1>{title}</h1>}<div class="actions"><slot name="actions" /></div></header>}
+    <div class="page"><slot /></div>
+  </main>
+</div>
+
+<style>
+  .app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100%; min-height: var(--db-app-h, 100%); position: absolute; inset: 0; background: var(--db-background, #FFFFFF); color: var(--db-text, #152233); }
+  aside { display: flex; flex-direction: column; gap: 18px; min-height: 0; padding: 20px 12px 12px; border-right: 1px solid var(--db-border, #D8E3EF); background: var(--db-surface-raised, #F7FAFD); }
+  .brand { padding: 0 10px; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 18px; letter-spacing: -0.02em; }
+  nav { display: grid; gap: 2px; align-content: start; flex: 1; min-height: 0; overflow: auto; }
+  nav h2 { margin: 16px 10px 6px; color: var(--db-text-secondary, #4E6177); font-size: 13px; font-weight: 550; }
+  nav a { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: var(--db-radius-md, 8px); color: var(--db-text-secondary, #4E6177); font-size: 15px; font-weight: 500; }
+  nav a[aria-current] { background: color-mix(in srgb, var(--db-text, #152233) 8%, transparent); color: var(--db-text, #152233); }
+  nav a span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  nav em { font-style: normal; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .user { display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid var(--db-border, #D8E3EF); font-size: 14px; }
+  .user span { display: grid; min-width: 0; }
+  .user i { font-style: normal; color: var(--db-text-secondary, #4E6177); font-size: 13px; }
+  main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 68px; padding: 0 28px; }
+  h1 { margin: 0; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+  .actions { display: flex; align-items: center; gap: 8px; }
+  .page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 20px; padding: 0 28px 28px; overflow: auto; }
+  .page > :global(*) { flex: none; }
+  /* The last thing on the page takes the room that is left, so no strip of nothing is under it. */
+  .page > :global([data-fill='true']) { flex: 1 0 auto; }
+  @media (max-width: 819px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    aside { order: 2; padding: 6px 8px calc(6px + var(--db-safe-bottom, 0px)); border-right: 0; border-top: 1px solid var(--db-border, #D8E3EF); }
+    .brand, .user, nav h2, nav em, nav a:nth-of-type(n + 6) { display: none; }
+    nav { display: flex; }
+    nav a { flex: 1; flex-direction: column; justify-content: center; gap: 3px; min-height: 50px; padding: 0; font-size: 11px; }
+    nav a span { flex: none; max-width: 100%; }
+    nav a[aria-current] { background: transparent; color: var(--db-primary, #2E7BF6); }
+    header { padding: 0 20px; } .page { padding: 0 20px 20px; }
+  }
+</style>

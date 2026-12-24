@@ -1,0 +1,63 @@
+---
+// A post, a story, a thumbnail or a slide: one idea, filling a fixed rectangle.
+//
+// It is read at the size of a thumb, so the words are sized from the frame and nothing
+// smaller than a fortieth of its width is ever drawn. One idea to a card; a second idea is
+// a second card. Set the frame's own size on `Screen` and leave `device` as "web".
+
+interface Props {
+  title: string;
+  body?: string;
+  /** `statement` is words alone, `number` leads with `figure`, `quote` with who said it,
+   *  `picture` puts the words over the lower part of `image`. */
+  kind?: 'statement' | 'number' | 'quote' | 'picture';
+  figure?: string;
+  by?: string;
+  image?: string;
+  /** What the picture will be, until there is one. */
+  label?: string;
+  brand?: string;
+  logo?: string;
+  /** The last line: the address, the date, the thing to do. */
+  foot?: string;
+  tone?: 'plain' | 'primary' | 'dark';
+  /** Where it is in a set: "2 of 6". */
+  count?: string;
+}
+
+const { title, body, kind = 'statement', figure, by, image, label = 'Photograph', brand, logo, foot, tone = 'primary', count } = Astro.props;
+---
+
+<div class="card" data-tone={tone} data-kind={kind}>
+  {kind === 'picture' && <div class="art">{image ? <img src={image} alt="" /> : <span>{label}</span>}</div>}
+  <div class="in">
+    {(brand || logo || count) && <header>{logo ? <img src={logo} alt={brand} /> : <b>{brand}</b>}{count && <span>{count}</span>}</header>}
+    <div class="say">
+      {kind === 'number' && figure && <strong>{figure}</strong>}
+      <h1>{title}</h1>
+      {body && <p>{body}</p>}
+      {by && <p class="by">{by}</p>}
+    </div>
+    {foot && <footer>{foot}</footer>}
+  </div>
+</div>
+
+<style>
+  .card { container-type: size; --u: 1cqmin; position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--paint); color: var(--ink); --paint: var(--db-background, #FFFFFF); --ink: var(--db-text, #152233); }
+  .card[data-tone='primary'] { --paint: var(--db-primary, #2E7BF6); --ink: var(--db-on-primary, #FFFFFF); }
+  .card[data-tone='dark'] { --paint: var(--db-text, #152233); --ink: var(--db-background, #FFFFFF); }
+  .in { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: calc(4 * var(--u)); padding: calc(7 * var(--u)); }
+  header, footer { display: flex; justify-content: space-between; gap: 2em; font-size: calc(3 * var(--u)); font-weight: 600; }
+  header img { height: calc(5 * var(--u)); width: auto; }
+  .say { display: grid; gap: calc(3 * var(--u)); margin-block: auto; }
+  h1 { margin: 0; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: calc(9.4 * var(--u)); font-weight: 700; line-height: 1.04; letter-spacing: -0.03em; text-wrap: balance; }
+  p { margin: 0; max-width: 32em; font-size: calc(3.7 * var(--u)); line-height: 1.38; text-wrap: pretty; }
+  .by { font-weight: 600; }
+  strong { font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: calc(29 * var(--u)); font-weight: 700; line-height: 0.88; letter-spacing: -0.05em; }
+  .card[data-kind='number'] h1 { font-size: calc(5.6 * var(--u)); line-height: 1.15; letter-spacing: -0.02em; }
+  .card[data-kind='quote'] h1 { font-size: calc(7 * var(--u)); font-weight: 600; line-height: 1.15; }
+  .art { flex: 1 1 56%; min-height: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--ink) 14%, var(--paint)); font-size: calc(3 * var(--u)); }
+  .art img { width: 100%; height: 100%; object-fit: cover; }
+  .card[data-kind='picture'] .in { flex: 0 0 auto; padding-block: calc(5.5 * var(--u)); }
+  .card[data-kind='picture'] h1 { font-size: calc(7 * var(--u)); }
+</style>

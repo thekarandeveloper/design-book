@@ -1,0 +1,13 @@
+---
+// A line that says what just happened, above whatever sits at the bottom, with one way back.
+
+interface Props { text: string; action?: string; /** How far up from the bottom of the screen. */ bottom?: number; }
+const { text, action, bottom = 40 } = Astro.props;
+---
+
+<div class="bar" style={`bottom:${bottom}px`}><span>{text}</span>{action && <b>{action}</b>}</div>
+
+<style>
+  .bar { position: absolute; left: 16px; right: 16px; z-index: 9; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: 4px; background: var(--db-text, #152233); color: var(--db-background, #FFFFFF); font-size: 14px; }
+  b { font-weight: 600; }
+</style>

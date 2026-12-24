@@ -1,0 +1,29 @@
+---
+// A surface in a web app, with its own title. Panels sit in `AppGrid`.
+
+interface Props {
+  title?: string;
+  /** A quiet word at the end of the title line: "Last 30 days". */
+  note?: string;
+  /** Take whatever room is left at the bottom of the page. */
+  fill?: boolean;
+  /** No padding, for a table that runs to the edges. */
+  flush?: boolean;
+}
+
+const { title, note, fill = false, flush = false } = Astro.props;
+---
+
+<section class="panel" data-fill={String(fill)} data-flush={String(flush)}>
+  {title && <header><h2>{title}</h2>{note && <span>{note}</span>}<slot name="actions" /></header>}
+  <div class="body"><slot /></div>
+</section>
+
+<style>
+  .panel { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-xl, 16px); background: var(--db-surface, #FFFFFF); overflow: hidden; }
+  header { display: flex; align-items: center; gap: 12px; padding: 18px 20px 0; }
+  h2 { margin: 0; flex: 1; font-size: 16px; font-weight: 600; }
+  header span { color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+  .body { flex: 1; min-width: 0; padding: 18px 20px 20px; }
+  .panel[data-flush='true'] .body { padding: 10px 0 0; }
+</style>

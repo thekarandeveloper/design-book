@@ -16,7 +16,7 @@ import {
   previewState, enablePreview, disablePreview, ROUTE as PREVIEW_ROUTE,
   writeExperimentRoute, removeExperimentRoute, experimentState, EXPERIMENT_ROUTE
 } from './preview-route.js';
-import { writeRules, rulesBody, boardKind } from './rules.js';
+import { writeRules, rulesBody, boardKind, nativeHexes } from './rules.js';
 import { shoot, findBrowser, shootSection } from './export.js';
 import { check, CHECK_LIMIT } from './check.js';
 import { readPalette } from './palette.js';
@@ -31,10 +31,17 @@ import {
 import { snapshot as gitSnapshot, since as gitSince, restore as gitRestore } from './remember.js';
 import { readNativeTokens, tokenCss, readFontFiles, fontCss } from './native.js';
 import { createHistory } from './history.js';
-import keepMode from './keepmode.cjs';
-import { readWebTokens, webTokenCss, webFontCss } from './webtokens.js';
+import { kitText, readKit, readRecipes, composePage } from './kit.js';
+import { cleanTargets, targetsFor, targetOptions, targetsLine } from './targets.js';
+import { ROLES, readWebTokens, webTokenCss, webFontCss } from './webtokens.js';
 import { AstroSource, ASTRO_ROUTE, astroMeta as astroPageMeta } from './astro.js';
 import { isScreenSize } from '../src/studio/frames.js';
+import { createRequire } from 'node:module';
+
+// Required, not imported. Vite bundles this file and everything it imports before running
+// it, and a CommonJS file inside that bundle cannot ask for `node:fs`: the board server
+// did not start at all.
+const keepMode = createRequire(import.meta.url)('./keepmode.cjs');
 
 const JSONH = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
 
@@ -856,6 +863,10 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
         screen: !page.sized || isScreenSize(page.frame.width, page.frame.height),
         // Tap targets are a screen's problem. A poster has no taps in it.
         touch: (!page.sized || isScreenSize(page.frame.width, page.frame.height)) && page.frame.width <= 500,
+        system: page.kind === 'live' ? null : {
+          allowed: [...paletteFor(projectRoot()).colours.map(c => c.value), ...nativeHexes(nativeFor(projectRoot()))],
+          targets: targetsFor(readBoard(), (listSections(listPages()).find(b => b.frames.includes(id)) || {}).id)
+        },
         limit: CHECK_LIMIT
       })]);
     } catch (err) {
@@ -1035,6 +1046,42 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     return { ok: true, id: newId, file: pageRel(next), title: clean };
   }
 
+  // A page written into the board folder and given its place on the board.
+  function placeFrame({ title, section, after, source }) {
+    // Numbered, so the frames you made read in the order you made them and can be spoken
+    // about: "the third one". The number stays with the frame when it is renamed.
+    const serial = nextSerial();
+    const named = `${serial} ${title}`;
+    const id = `${serial}-${slug(title)}`;
+    let file = `${id}.astro`;
+    let n = 2;
+    while (fs.existsSync(pagesDir(file))) file = `${id}-${n++}.astro`;
+    fs.mkdirSync(pagesDir(), { recursive: true });
+    fs.writeFileSync(pagesDir(file), source(named));
+    boardChanged();
+
+    // Where a new frame lands.
+    //
+    // Next to the frame you were looking at when you made it, because that is what you are
+    // comparing it with. Nothing selected, and it goes last on the board, where new work
+    // goes. Never among the pages at the front, which is where the automatic placement
+    // would otherwise put it.
+    const frameId = 'exp:' + file.replace(/\.astro$/, '');
+    const doc = readBoard();
+    const bands = listSections(listPages())
+      .map(({ id: bandId, name, frames }) => ({ id: bandId, name, frames: frames.filter(f => f !== frameId) }));
+    const beside = after ? bands.find(b => b.frames.includes(after)) : null;
+    if (beside) beside.frames.splice(beside.frames.indexOf(after) + 1, 0, frameId);
+    else {
+      // By its id or by the name somebody reads on the board.
+      const into = bands.find(b => b.id === section) || bands.find(b => section && b.name.toLowerCase() === String(section).toLowerCase()) || bands[bands.length - 1];
+      if (into) into.frames.push(frameId);
+    }
+    doc.sections = bands;
+    writeBoard(doc);
+    return { id: frameId, file: pageRel(file) };
+  }
+
   // What a new frame starts as.
   //
   // A screen and nothing else. Everything around it, the status bar, the navigation bar, the
@@ -1060,35 +1107,6 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
 </Screen>
 `;
   };
-
-  const blankHtml = (title, width, height, grow) => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>${title.replace(/</g, '&lt;')}</title>
-<meta name="designbook-width" content="${width}">
-<meta name="designbook-height" content="${height}">${grow ? `\n<meta name="designbook-grow" content="yes">` : ''}
-<style>
-  /* ${width} x ${height}. Design to this size: it is what the frame is. */
-  html, body { margin: 0; }
-  html { scrollbar-width: none; }
-  html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; }
-  body {
-    width: ${width}px;
-    ${grow ? `min-height: ${height}px;` : `height: ${height}px; overflow: hidden;`}
-    display: grid;
-    place-items: center;
-    font: 13px/1.5 -apple-system, system-ui, sans-serif;
-    color: #8b9299;
-    background: #fff;
-  }
-</style>
-</head>
-<body>
-  ${width} &times; ${height}
-</body>
-</html>
-`;
 
   // Whether this project can see the board folder at all.
   //
@@ -1156,6 +1174,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
     return rulesBody({
       palette: paletteFor(root),
       native: nativeFor(root),
+      web: webFor(root), doc: readBoard(),
       projectRoot: root,
       board: boardPath(),
       live: live && live.url ? { url: live.url, command: liveConfig().command } : null,
@@ -1337,6 +1356,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             palette: paletteFor(root),
             boardUses: boardPalette(),
             native: nativeFor(root),
+            web: webFor(root), doc: readBoard(),
             projectRoot: root,
             board: boardPath(),
             live: live && live.url ? { url: live.url, command: liveConfig().command } : null,
@@ -2019,6 +2039,8 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               })(),
               // The question the board asks once: put the project's HTML files on it?
               // Unanswered and the project has some, the board asks.
+              targets: targetsFor(doc),
+              targetLine: Object.fromEntries([['', targetsLine(targetsFor(doc))], ...listSections(pages).map(b => [b.id, targetsLine(targetsFor(doc, b.id))])]),
               scanHtml: typeof doc.scanHtml === 'boolean' ? doc.scanHtml : null,
               htmlFiles: htmlCount(),
               refs: list(dir('refs')).length,
@@ -2233,49 +2255,126 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             // Every new frame is a page written in components, because the board compiles
             // them itself now: a plain HTML file would be the same screen with the chrome,
             // the colours and the type copied into it again.
-            const asAstro = true;
-            const ext = 'astro';
-            // Numbered, so the frames you made read in the order you made them and can
-            // be spoken about: "the third one". The number stays with the frame when it
-            // is renamed.
-            const serial = nextSerial();
-            const named = `${serial} ${title}`;
-            const id = `${serial}-${slug(title)}`;
-            let file = `${id}.${ext}`;
-            let n = 2;
-            while (fs.existsSync(pagesDir(file))) file = `${id}-${n++}.${ext}`;
-            fs.mkdirSync(pagesDir(), { recursive: true });
-            fs.writeFileSync(
-              pagesDir(file),
-              asAstro ? blankAstro(named, w, h, grow) : blankHtml(named, w, h, grow)
-            );
-            boardChanged();
+            const made = placeFrame({ title, section, after, source: named => blankAstro(named, w, h, grow) });
+            return send({ ok: true, ...made, width: w, height: h });
+          }
 
-            // Where a new frame lands.
-            //
-            // Next to the frame you were looking at when you made it, because that is
-            // what you are comparing it with. Nothing selected, and it goes last on the
-            // board, where new work goes. Never among the pages at the front, which is
-            // where the automatic placement would otherwise put it.
-            const frameId = asAstro ? 'exp:' + file.replace(/\.astro$/, '') : 'canvas:' + file;
-            const doc = readBoard();
-            const bands = listSections(listPages())
-              .map(({ id: bandId, name, frames }) => ({
-                id: bandId,
-                name,
-                frames: frames.filter(f => f !== frameId)
-              }));
+          // The kit as a list: what there is, how each one is called, and whole pages to
+          // start from. Text by default, because it is read by whoever is about to write a
+          // page; `?format=json` for a program.
+          if (route === '/kit' && req.method === 'GET') {
+            if (q.get('format') === 'json') return send({ components: readKit(), recipes: readRecipes(), parts: listParts() });
+            const kind = q.get('kind') || '';
+            const name = q.get('name') || '';
+            const said = kitText({ kind, name });
+            res.statusCode = said ? 200 : 404;
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            const own = !name && listParts().length ? `\n## parts, made on this board (@board/parts/...)\n${listParts().map(p => `- ${p.name}${p.note ? `: ${p.note}` : ''}`).join('\n')}\n` : '';
+            return res.end(said ? said + own : `nothing in the kit is called ${name}\n`);
+          }
 
-            const beside = after ? bands.find(b => b.frames.includes(after)) : null;
-            if (beside) {
-              beside.frames.splice(beside.frames.indexOf(after) + 1, 0, frameId);
-            } else {
-              const into = bands.find(b => b.id === section) || bands[bands.length - 1];
-              if (into) into.frames.push(frameId);
+          // A page, or several, from a description: which components, in which order, with
+          // what in them. It is written as an ordinary `.astro` file that reads like one a
+          // person wrote, put on the board, and drawn once so that an answer of ok means it
+          // compiles. `page` fills a frame that is already there, and what it held goes to
+          // .trash first. `dry` answers with the file and writes nothing.
+          if (route === '/compose' && req.method === 'POST') {
+            const asked = await body();
+            const list = Array.isArray(asked.pages) ? asked.pages.map(p => ({ ...asked, pages: undefined, ...p })) : [asked];
+            if (!list.length || list.length > 12) return send({ error: 'between one and twelve pages at a time' }, 400);
+            const parts = listParts().filter(p => p.name.endsWith('.astro')).map(p => p.name.replace(/\.astro$/, ''));
+            const planned = list.map(one => {
+              const plan = composePage(one, { parts });
+              const into = one.page ? findFrame(one.page) : null;
+              if (one.page && !into) plan.errors = [...(plan.errors || []), noFrame(one.page)];
+              else if (into && !String(into.id).startsWith('exp:')) plan.errors = [...(plan.errors || []), 'only a page made on this board can be filled in; this frame is the project itself'];
+              return { one, plan, into };
+            });
+            const errors = planned.flatMap(({ plan }, i) => (plan.errors || []).map(e => (list.length > 1 ? `page ${i + 1}: ${e}` : e)));
+            // All of them or none: half a set of options is a board somebody has to tidy.
+            if (errors.length) return send({ error: errors.join('\n'), errors }, 400);
+            if (asked.dry) return send({ ok: true, pages: planned.map(({ plan }) => ({ title: plan.title, warnings: plan.warnings, source: plan.source(plan.title) })) });
+            const done = [];
+            let after = asked.after;
+            for (const { one, plan, into } of planned) {
+              let made;
+              if (into) {
+                fs.mkdirSync(dir('.trash'), { recursive: true });
+                const kept = `${new Date().toISOString().slice(0, 23).replace(/[:T.]/g, '-')}-${path.basename(into.file)}`;
+                fs.copyFileSync(dir(into.file), dir('.trash', kept));
+                fs.writeFileSync(dir(into.file), plan.source(into.title));
+                boardChanged();
+                // The frame is as big as the page says now, not as it was last dragged to.
+                const doc = readBoard();
+                const saved = doc.frames[into.id];
+                if (saved && (saved.width || saved.height)) { delete saved.width; delete saved.height; writeBoard(doc); }
+                made = { id: into.id, file: into.file, trashed: `.trash/${kept}` };
+              } else {
+                made = placeFrame({ title: plan.title, section: one.section, after: one.after || after, source: plan.source });
+              }
+              after = made.id;
+              done.push({ ...made, warnings: plan.warnings });
             }
-            doc.sections = bands;
-            writeBoard(doc);
-            return send({ ok: true, id: frameId, file: pageRel(file), width: w, height: h });
+            for (const one of done) {
+              const page = findFrame(one.id);
+              const drawn = page && page.url ? await astro.page(page.url.replace(ASTRO_ROUTE, '').replace(/\?.*$/, '')).catch(err => ({ status: 500, html: err.message })) : { status: 0 };
+              one.ok = drawn.status === 200;
+              if (!one.ok) one.error = String(drawn.html || 'it was not drawn').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
+            }
+            const ok = done.every(d => d.ok);
+            return send(done.length === 1 && !asked.pages ? done[0] : { ok, pages: done }, ok ? 200 : 422);
+          }
+
+          // What the design is for: the options, what this board chose, and what each
+          // section chose over it. PUT with `section` for one section, without for the board.
+          if (route === '/targets') {
+            const doc = readBoard();
+            if (req.method === 'PUT') {
+              const { section, ...given } = await body();
+              const { targets, wrong } = cleanTargets(given.targets || given);
+              if (wrong.length) return send({ error: wrong.join('; ') }, 400);
+              if (section) {
+                if (!listSections(listPages()).some(b => b.id === section)) return send({ error: `no section ${section}` }, 404);
+                doc.sectionTargets = { ...(doc.sectionTargets || {}) };
+                if (Object.keys(targets).length) doc.sectionTargets[section] = targets; else delete doc.sectionTargets[section];
+                if (!Object.keys(doc.sectionTargets).length) delete doc.sectionTargets;
+              } else if (Object.keys(targets).length) doc.targets = targets;
+              else delete doc.targets;
+              writeBoard(doc);
+              refresh('targets');
+            } else if (req.method !== 'GET') return send({ error: 'GET or PUT' }, 405);
+            const now = readBoard();
+            return send({
+              targets: targetsFor(now), sections: now.sectionTargets || {},
+              line: targetsLine(targetsFor(now)), options: targetOptions()
+            });
+          }
+
+          // The project's own colours, faces and corners in the kit's names, where each one
+          // came from, and what somebody set by hand. PUT `{role, value}` sets one, to a
+          // colour or to one of the project's names; an empty value gives it back.
+          if (route === '/system') {
+            if (req.method === 'PUT') {
+              const { role, value } = await body();
+              if (!ROLES.includes(role)) return send({ error: `role is one of ${ROLES.join(', ')}` }, 400);
+              const said = String(value || '').trim();
+              if (said && !/^(--[\w-]+|#[0-9a-f]{3,8}|(rgba?|hsla?|oklch|oklab)\([\d\s.,%/a-z-]+\))$/i.test(said)) {
+                return send({ error: 'a colour, or one of the project\'s names such as --brand' }, 400);
+              }
+              const doc = readBoard();
+              doc.system = { ...(doc.system || {}) };
+              if (said) doc.system[role] = said; else delete doc.system[role];
+              if (!Object.keys(doc.system).length) delete doc.system;
+              writeBoard(doc);
+              boardChanged();
+              refresh('system');
+            }
+            const sys = systemFor(projectRoot());
+            const web = sys.web;
+            return send({
+              kind: sys.kind, set: readBoard().system || {},
+              ...(web ? { file: web.file, guessed: web.guessed, hasDark: web.hasDark, light: web.light, dark: web.dark, from: web.from, size: web.size, type: web.type.stacks, names: [...web.own.light.keys()] } : {})
+            });
           }
 
           // A frame as a picture, for anything that leaves the board: a post, a slide, a

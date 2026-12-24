@@ -1,0 +1,32 @@
+---
+// A few numbers that make the case.
+//
+// Only real ones. A number nobody can point to the source of is worse than no section, so
+// leave it out of the page until there is one.
+
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  items: { value: string; label: string }[];
+  /** Where the numbers come from, said under them. */
+  source?: string;
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { title, items = [], source, tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} tone={tone} space="small">
+  <dl style={`--n:${Math.min(4, items.length)}`}>{items.map(i => <div><dd>{i.value}</dd><dt>{i.label}</dt></div>)}</dl>
+  {source && <p>{source}</p>}
+</WebSection>
+
+<style>
+  dl { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 28px 40px; margin: 0; }
+  dl div { display: flex; flex-direction: column; gap: 6px; padding-top: 18px; border-top: 1px solid var(--db-border, #D8E3EF); }
+  dd { margin: 0; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: clamp(32px, 3.8vw, 54px); font-weight: 650; line-height: 1; letter-spacing: -0.03em; }
+  dt { color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.4; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 13px; }
+  @media (max-width: 819px) { dl { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; } }
+</style>

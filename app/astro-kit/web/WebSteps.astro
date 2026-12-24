@@ -1,0 +1,29 @@
+---
+// How it works, in order. Three steps, four at most, each one a thing the person does.
+
+import Heading from '../base/Heading.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  items: { title: string; body: string }[];
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { title, lead, items = [], tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <ol style={`--n:${items.length}`}>
+    {items.map((it, i) => <li><span class="n">{i + 1}</span><Heading size="card" text={it.title} /><p>{it.body}</p></li>)}
+  </ol>
+</WebSection>
+
+<style>
+  ol { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 28px 40px; margin: 0; padding: 0; list-style: none; }
+  li { display: grid; gap: 8px; align-content: start; padding-top: 20px; border-top: 2px solid var(--db-text, #152233); }
+  .n { font-size: 15px; font-weight: 600; color: var(--db-text-secondary, #4E6177); font-variant-numeric: tabular-nums; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.55; }
+  @media (max-width: 819px) { ol { grid-template-columns: minmax(0, 1fr); } }
+</style>

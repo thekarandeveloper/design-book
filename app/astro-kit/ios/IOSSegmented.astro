@@ -1,0 +1,14 @@
+---
+// A segmented control: two to five short words, one of them on. 32 tall, as iOS draws it.
+
+interface Props { items: string[]; active?: string; }
+const { items = [], active = items[0] } = Astro.props;
+---
+
+<div class="seg" style={`--n:${items.length}`}>{items.map(i => <span data-on={String(i === active)}>{i}</span>)}</div>
+
+<style>
+  .seg { display: grid; grid-template-columns: repeat(var(--n), 1fr); height: 32px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--db-text, #152233) 8%, transparent); }
+  span { display: grid; place-items: center; border-radius: 7px; color: var(--db-text, #152233); font-size: 13px; font-weight: 500; }
+  span[data-on='true'] { background: var(--db-surface, #FFFFFF); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / 0.14); }
+</style>

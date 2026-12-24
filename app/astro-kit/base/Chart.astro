@@ -1,0 +1,126 @@
+---
+// A chart of real numbers, drawn as the page is made: bars, a line, an area, a donut or a
+// sparkline with no axes.
+//
+// One series is the action colour. A second one is the comparison, last year or the plan, so
+// it is grey: two bright colours side by side make a reader work out which one matters.
+// Words and numbers are always in the page's ink, never in a series' colour.
+
+interface Props {
+  kind?: 'bar' | 'line' | 'area' | 'donut' | 'spark';
+  data: { label: string; value: number; before?: number }[];
+  /** Said above it, in words: what this is a chart of. */
+  title?: string;
+  /** What the two series are called, when there is a `before`. */
+  names?: [string, string];
+  /** Written before and after each number: "₹" and "k". */
+  prefix?: string;
+  suffix?: string;
+  height?: number;
+  /** The width it is drawn at. It then scales to the space it is given. */
+  width?: number;
+}
+
+const { kind = 'bar', data = [], title, names = ['Now', 'Before'], prefix = '', suffix = '', height = 240, width = 640 } = Astro.props;
+
+const say = n => `${prefix}${Math.abs(n) >= 1000 ? n.toLocaleString('en-US', { maximumFractionDigits: 1 }) : Math.round(n * 100) / 100}${suffix}`;
+const two = data.some(d => typeof d.before === 'number');
+const spark = kind === 'spark';
+const all = data.flatMap(d => [d.value, ...(two ? [d.before ?? 0] : [])]);
+
+// Round steps, so the gridlines are numbers somebody would say.
+const top = Math.max(...all, 0);
+const low = spark ? Math.min(...all) : Math.min(...all, 0);
+const rough = (top - low || 1) / 4;
+const unit = 10 ** Math.floor(Math.log10(rough));
+const step = [1, 2, 2.5, 5, 10].map(m => m * unit).find(s => s >= rough) || rough;
+const max = spark ? top : Math.ceil(top / step) * step;
+const min = spark ? low : Math.floor(low / step) * step;
+const ticks = spark ? [] : Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step);
+
+const pad = spark ? { l: 3, r: 5, t: 5, b: 5 } : { l: Math.max(...ticks.map(t => say(t).length), 1) * 7.4 + 12, r: 12, t: 14, b: 28 };
+const w = width - pad.l - pad.r;
+const h = height - pad.t - pad.b;
+const y = v => pad.t + h - ((v - min) / (max - min || 1)) * h;
+const slot = w / Math.max(1, data.length);
+const x = i => (kind === 'bar' ? pad.l + slot * (i + 0.5) : pad.l + (data.length < 2 ? w / 2 : (w * i) / (data.length - 1)));
+const path = get => data.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(get(d)).toFixed(1)}`).join('');
+// Rounded where the number is, square where it stands on the line.
+const bar = (cx, bw, v) => {
+  const r = Math.min(4, bw / 2, Math.abs(y(v) - y(0)));
+  const s = v < 0 ? -1 : 1;
+  const a = y(v);
+  return `M${cx - bw / 2} ${y(0)}V${a + r * s}Q${cx - bw / 2} ${a} ${cx - bw / 2 + r} ${a}H${cx + bw / 2 - r}Q${cx + bw / 2} ${a} ${cx + bw / 2} ${a + r * s}V${y(0)}Z`;
+};
+const thick = Math.min(two ? 18 : 32, slot * (two ? 0.32 : 0.56));
+// Every label if they fit, otherwise every second or third one.
+const every = Math.max(1, Math.ceil((Math.max(...data.map(d => d.label.length), 1) * 7 + 10) / Math.max(1, kind === 'bar' ? slot : w / Math.max(1, data.length - 1))));
+
+const total = data.reduce((n, d) => n + d.value, 0) || 1;
+let turned = 0;
+const R = 70;
+const round = 2 * Math.PI * R;
+// One colour, strongest first: the order is the size, so the shade can say it as well.
+const arcs = data.map((d, i) => {
+  const part = (d.value / total) * round;
+  const arc = { ...d, dash: `${Math.max(0.5, part - 3)} ${round}`, at: -turned, share: Math.round((100 * d.value) / total), strength: Math.max(22, 100 - i * (data.length > 4 ? 16 : 26)) };
+  turned += part;
+  return arc;
+});
+const last = data.length - 1;
+---
+
+<figure class="chart" data-kind={kind}>
+  {title && <figcaption>{title}</figcaption>}
+  {two && !spark && kind !== 'donut' && <div class="key"><span><i></i>{names[0]}</span><span><i class="was"></i>{names[1]}</span></div>}
+  {kind === 'donut' ? (
+    <div class="ring">
+      <svg viewBox="0 0 180 180" role="img" aria-label={title || 'Chart'}>
+        {arcs.map(a => <circle cx="90" cy="90" r={R} class="arc" style={`--s:${a.strength}%`} stroke-dasharray={a.dash} stroke-dashoffset={a.at} />)}
+      </svg>
+      <ul>{arcs.map(a => <li><i style={`--s:${a.strength}%`}></i><span>{a.label}</span><b>{say(a.value)}</b><em>{a.share}%</em></li>)}</ul>
+    </div>
+  ) : (
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title || data.map(d => `${d.label} ${say(d.value)}`).join(', ')}>
+      {ticks.map(t => (<><line class={t === 0 ? 'base' : 'grid'} x1={pad.l} x2={width - pad.r} y1={y(t)} y2={y(t)} /><text class="n" x={pad.l - 8} y={y(t) + 4} text-anchor="end">{say(t)}</text></>))}
+      {kind === 'bar' && data.map((d, i) => (
+        <>
+          {two && <path class="was" d={bar(x(i) + thick / 2 + 1, thick, d.before ?? 0)} />}
+          <path class="now" d={bar(two ? x(i) - thick / 2 - 1 : x(i), thick, d.value)} />
+        </>
+      ))}
+      {kind === 'area' && <path class="wash" d={`${path(d => d.value)}L${x(last)} ${y(Math.max(min, 0))}L${x(0)} ${y(Math.max(min, 0))}Z`} />}
+      {kind !== 'bar' && two && <path class="line was" d={path(d => d.before ?? 0)} />}
+      {kind !== 'bar' && <path class="line" d={path(d => d.value)} />}
+      {kind !== 'bar' && data.length > 0 && <circle class="dot" cx={x(last)} cy={y(data[last].value)} r={spark ? 3 : 4.5} />}
+      {!spark && data.map((d, i) => i % every === 0 && <text class="t" x={x(i)} y={height - 8} text-anchor={kind === 'bar' ? 'middle' : i === 0 ? 'start' : i === last ? 'end' : 'middle'}>{d.label}</text>)}
+    </svg>
+  )}
+</figure>
+
+<style>
+  .chart { margin: 0; width: 100%; display: grid; gap: 12px; color: var(--db-text, #152233); }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  figcaption { font-size: 15px; font-weight: 600; }
+  .key { display: flex; gap: 16px; font-size: 13px; color: var(--db-text-secondary, #4E6177); }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .key i, .ring li i { width: 10px; height: 10px; border-radius: 3px; background: var(--db-chart-main, var(--db-primary, #2E7BF6)); }
+  .key i.was { background: color-mix(in srgb, var(--db-text, #152233) 34%, var(--db-surface, #FFFFFF)); }
+  .grid { stroke: color-mix(in srgb, var(--db-text, #152233) 9%, transparent); stroke-width: 1; }
+  .base { stroke: color-mix(in srgb, var(--db-text, #152233) 26%, transparent); stroke-width: 1; }
+  .n, .t { fill: var(--db-text-secondary, #4E6177); font-size: 12px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  .now, .dot { fill: var(--db-chart-main, var(--db-primary, #2E7BF6)); }
+  path.was { fill: color-mix(in srgb, var(--db-text, #152233) 34%, var(--db-surface, #FFFFFF)); }
+  .wash { fill: var(--db-chart-main, var(--db-primary, #2E7BF6)); opacity: 0.12; }
+  .line { fill: none; stroke: var(--db-chart-main, var(--db-primary, #2E7BF6)); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .line.was { fill: none; stroke: color-mix(in srgb, var(--db-text, #152233) 40%, var(--db-surface, #FFFFFF)); stroke-dasharray: 4 4; }
+  .dot { stroke: var(--db-surface, #FFFFFF); stroke-width: 2; }
+  .ring { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; }
+  .ring svg { width: 168px; flex: none; transform: rotate(-90deg); }
+  .arc { fill: none; stroke-width: 24; stroke: color-mix(in srgb, var(--db-chart-main, var(--db-primary, #2E7BF6)) var(--s), var(--db-surface, #FFFFFF)); }
+  .ring li i { background: color-mix(in srgb, var(--db-chart-main, var(--db-primary, #2E7BF6)) var(--s), var(--db-surface, #FFFFFF)); }
+  .ring ul { flex: 1 1 180px; display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .ring li { display: grid; grid-template-columns: 10px 1fr auto 40px; align-items: center; gap: 10px; }
+  .ring b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ring em { font-style: normal; text-align: right; color: var(--db-text-secondary, #4E6177); font-variant-numeric: tabular-nums; }
+</style>

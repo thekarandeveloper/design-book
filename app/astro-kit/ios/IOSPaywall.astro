@@ -1,0 +1,46 @@
+---
+// A whole screen that asks for money, honestly.
+//
+// The price, how often, and when the first charge is are on the screen in words, and Restore
+// is there: the App Store turns down one without them, and people ask for refunds on one
+// that hides them.
+
+import Icon from '../base/Icon.astro';
+import IOSButton from './IOSButton.astro';
+
+interface Props { title: string; body?: string; /** What they get. Four at most. */ points?: string[]; plans: { name: string; price: string; detail?: string; note?: string; selected?: boolean }[]; action: string; /** When they are charged, and how to stop. */ terms: string; }
+const { title, body, points = [], plans = [], action, terms } = Astro.props;
+---
+
+<div class="pay">
+  <span class="close"><Icon name="xmark" size={17} weight={2.4} /></span>
+  <div class="say"><h1>{title}</h1>{body && <p>{body}</p>}</div>
+  <ul>{points.map(p => <li><Icon name="checkmark" size={19} weight={2.2} />{p}</li>)}</ul>
+  <div class="plans">{plans.map(p => (
+    <div data-on={String(!!p.selected)}><i></i><span><b>{p.name}</b>{p.detail && <em>{p.detail}</em>}</span><span class="cost"><b>{p.price}</b>{p.note && <em>{p.note}</em>}</span></div>
+  ))}</div>
+  <div class="do"><IOSButton label={action} size="large" full /><small>{terms}</small><div class="small"><span>Restore</span><span>Terms</span><span>Privacy</span></div></div>
+</div>
+
+<style>
+  .pay { position: absolute; inset: var(--db-safe-top, 59px) 0 calc(var(--db-safe-bottom, 34px) + 4px); display: flex; flex-direction: column; gap: 22px; padding: 8px var(--db-screen-x, 24px) 0; color: var(--db-text, #152233); }
+  .close { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 -10px -10px auto; color: var(--db-text-secondary, #4E6177); }
+  .say { display: grid; gap: 8px; }
+  h1 { margin: 0; font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 32px; font-weight: 700; line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 17px; line-height: 1.4; }
+  ul { flex: 1; display: grid; align-content: start; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 17px; line-height: 1.35; }
+  li { display: flex; gap: 12px; }
+  li :global(svg) { flex: none; margin-top: 1px; color: var(--db-primary, #2E7BF6); }
+  .plans { display: grid; gap: 10px; }
+  .plans > div { display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 10px 16px; border: 1.5px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-xl, 16px); background: var(--db-surface, #FFFFFF); }
+  .plans > div[data-on='true'] { border-color: var(--db-primary, #2E7BF6); }
+  .plans i { width: 22px; height: 22px; box-sizing: border-box; border: 1.5px solid color-mix(in srgb, var(--db-text, #152233) 30%, transparent); border-radius: 50%; }
+  .plans > div[data-on='true'] i { border: 7px solid var(--db-primary, #2E7BF6); }
+  .plans span { display: grid; gap: 2px; }
+  .cost { margin-left: auto; text-align: right; }
+  b { font-size: 17px; font-weight: 600; }
+  em { font-style: normal; color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+  .do { display: grid; gap: 10px; text-align: center; }
+  small { color: var(--db-text-secondary, #4E6177); font-size: 13px; line-height: 1.35; }
+  .small { display: flex; justify-content: center; gap: 26px; color: var(--db-text-secondary, #4E6177); font-size: 13px; }
+</style>

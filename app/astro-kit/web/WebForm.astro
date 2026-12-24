@@ -1,0 +1,47 @@
+---
+// A whole form: its title, its fields in one column, and one button that says what it does.
+//
+// One column, because two make people fill in the wrong box. Ask only for what the next step
+// cannot happen without.
+
+import Heading from '../base/Heading.astro';
+import WebButton from './WebButton.astro';
+import WebField from './WebField.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  /** Each one is the props of a WebField. */
+  fields: { label: string; kind?: string; value?: string; placeholder?: string; hint?: string; error?: string; checked?: boolean; optional?: boolean; focused?: boolean }[];
+  action: string;
+  second?: string;
+  /** Under the button: what happens to what they typed. */
+  note?: string;
+  /** In the middle of the page on a surface of its own, for signing in. */
+  card?: boolean;
+  width?: number;
+}
+
+const { title, lead, fields = [], action, second, note, card = false, width = 420 } = Astro.props;
+---
+
+<div class="place" data-card={String(card)}>
+  <form style={`max-width:${width}px`}>
+    {(title || lead) && <header>{title && <Heading size="title" text={title} />}{lead && <p>{lead}</p>}</header>}
+    {fields.map(f => <WebField {...f} />)}
+    <slot />
+    <div class="do"><WebButton label={action} full />{second && <WebButton label={second} kind="quiet" full />}</div>
+    {note && <small>{note}</small>}
+  </form>
+</div>
+
+<style>
+  form { display: grid; gap: 20px; width: 100%; }
+  header { display: grid; gap: 8px; margin-bottom: 4px; }
+  header :global(.heading) { font-size: 28px; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 16px; line-height: 1.5; }
+  .do { display: grid; gap: 8px; }
+  small { color: var(--db-text-secondary, #4E6177); font-size: 14px; line-height: 1.45; }
+  .place[data-card='true'] { display: grid; place-items: center; min-height: 100%; padding: 40px 20px; }
+  .place[data-card='true'] form { padding: 36px; border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-2xl, 20px); background: var(--db-surface, #FFFFFF); }
+</style>

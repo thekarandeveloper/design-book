@@ -1,0 +1,54 @@
+---
+// What it costs.
+//
+// Each plan says who it is for, and the lists only say what the next one adds. One plan is
+// `main`: that is the one with the filled button, and there is exactly one.
+
+import Heading from '../base/Heading.astro';
+import Icon from '../base/Icon.astro';
+import WebButton from './WebButton.astro';
+import WebSection from './WebSection.astro';
+
+interface Props {
+  title?: string;
+  lead?: string;
+  plans: { name: string; price: string; per?: string; who?: string; includes: string[]; action: string; main?: boolean; note?: string }[];
+  /** Under all of them: tax, refunds, what happens at the end of a trial. */
+  small?: string;
+  tone?: 'plain' | 'raised';
+}
+
+const { title, lead, plans = [], small, tone = 'plain' } = Astro.props;
+---
+
+<WebSection title={title} lead={lead} tone={tone}>
+  <div class="plans" style={`--n:${plans.length}`}>
+    {plans.map(p => (
+      <article data-main={String(!!p.main)}>
+        <div class="head"><Heading size="card" text={p.name} />{p.note && <span class="note">{p.note}</span>}</div>
+        {p.who && <p class="who">{p.who}</p>}
+        <p class="price"><b>{p.price}</b>{p.per && <span>{p.per}</span>}</p>
+        <WebButton label={p.action} kind={p.main ? 'primary' : 'secondary'} full />
+        <ul>{p.includes.map(i => <li><Icon name="checkmark" size={17} /><span>{i}</span></li>)}</ul>
+      </article>
+    ))}
+  </div>
+  {small && <p class="small">{small}</p>}
+</WebSection>
+
+<style>
+  .plans { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 16px; }
+  article { display: flex; flex-direction: column; gap: 18px; padding: 28px; border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-2xl, 20px); background: var(--db-surface, #FFFFFF); }
+  article[data-main='true'] { border-color: var(--db-primary, #2E7BF6); box-shadow: 0 0 0 1px var(--db-primary, #2E7BF6); }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .note { font-size: 13px; font-weight: 600; color: var(--db-text-secondary, #4E6177); }
+  .who { margin: -10px 0 0; color: var(--db-text-secondary, #4E6177); font-size: 15px; line-height: 1.45; }
+  .price { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+  .price b { font-family: var(--db-font-display, var(--db-font, system-ui, sans-serif)); font-size: 44px; font-weight: 650; line-height: 1; letter-spacing: -0.035em; }
+  .price span { color: var(--db-text-secondary, #4E6177); font-size: 15px; }
+  ul { display: grid; gap: 11px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 15px; line-height: 1.4; }
+  li { display: flex; gap: 10px; }
+  li :global(svg) { flex: none; margin-top: 2px; color: var(--db-primary, #2E7BF6); }
+  .small { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+  @media (max-width: 899px) { .plans { grid-template-columns: minmax(0, 1fr); } }
+</style>

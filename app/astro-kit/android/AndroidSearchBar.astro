@@ -1,0 +1,17 @@
+---
+// Material's search bar: a 56 tall pill that sits where the app bar would.
+
+import Icon from '../base/Icon.astro';
+import Avatar from '../base/Avatar.astro';
+
+interface Props { placeholder?: string; value?: string; /** Whose account, at the end. */ user?: string; }
+const { placeholder = 'Search', value = '', user } = Astro.props;
+---
+
+<div class="search"><Icon name="magnifyingglass" size={22} /><span data-empty={String(!value)}>{value || placeholder}</span>{user && <Avatar name={user} size={30} />}</div>
+
+<style>
+  .search { display: flex; align-items: center; gap: 14px; height: 56px; margin: 8px 16px; padding: 0 14px 0 16px; border-radius: 28px; background: color-mix(in srgb, var(--db-primary, #2E7BF6) 8%, var(--db-surface, #FFFFFF)); color: var(--db-text, #152233); font-size: 16px; }
+  span { flex: 1; }
+  .search > span[data-empty='true'] { color: var(--db-text-secondary, #4E6177); }
+</style>

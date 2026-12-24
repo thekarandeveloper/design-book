@@ -1,0 +1,39 @@
+---
+// The few numbers this page is opened for, in one line.
+//
+// Each one says how it moved and since when. Up is not always good, so `good` says which way
+// is: a rise in cost is not green.
+
+import Chart from '../base/Chart.astro';
+
+interface Props {
+  items: { label: string; value: string; change?: string; up?: boolean; good?: boolean; since?: string; trend?: number[] }[];
+}
+
+const { items = [] } = Astro.props;
+---
+
+<div class="kpis" style={`--n:${items.length}`}>
+  {items.map(k => (
+    <div class="kpi">
+      <span>{k.label}</span>
+      <div class="line"><b>{k.value}</b>{k.trend && <div class="trend"><Chart kind="spark" width={110} height={36} data={k.trend.map((value, i) => ({ label: String(i + 1), value }))} /></div>}</div>
+      {k.change && <p data-good={String(k.good ?? k.up ?? true)}><em>{k.up === false ? 'Down' : 'Up'} {k.change}</em>{k.since && <i>{k.since}</i>}</p>}
+    </div>
+  ))}
+</div>
+
+<style>
+  .kpis { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); border: 1px solid var(--db-border, #D8E3EF); border-radius: var(--db-radius-xl, 16px); background: var(--db-surface, #FFFFFF); }
+  .kpi { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 18px 20px; }
+  .kpi + .kpi { border-left: 1px solid var(--db-border, #D8E3EF); }
+  .kpi > span { color: var(--db-text-secondary, #4E6177); font-size: 14px; }
+  .line { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  b { font-size: 30px; font-weight: 650; line-height: 1.1; letter-spacing: -0.025em; }
+  .trend { width: 88px; }
+  p { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 13.5px; color: color-mix(in srgb, var(--db-success, #059669) 70%, var(--db-text, #152233)); }
+  p[data-good='false'] { color: color-mix(in srgb, var(--db-danger, #DC2626) 75%, var(--db-text, #152233)); }
+  em { font-style: normal; font-weight: 600; }
+  i { font-style: normal; color: var(--db-text-secondary, #4E6177); }
+  @media (max-width: 819px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi:nth-child(odd) { border-left: 0; } .kpi:nth-child(n + 3) { border-top: 1px solid var(--db-border, #D8E3EF); } .trend { display: none; } }
+</style>

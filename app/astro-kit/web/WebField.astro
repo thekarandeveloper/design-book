@@ -1,0 +1,70 @@
+---
+// One thing to fill in, with its name always in view.
+//
+// The name is above it and never only inside it: words inside a field go the moment
+// somebody types, and take the question with them. An error says how to put it right.
+
+import Icon from '../base/Icon.astro';
+
+interface Props {
+  label: string;
+  kind?: 'text' | 'email' | 'password' | 'number' | 'select' | 'textarea' | 'checkbox' | 'switch' | 'search';
+  value?: string;
+  placeholder?: string;
+  hint?: string;
+  error?: string;
+  checked?: boolean;
+  /** Drawn as it looks while somebody is typing in it. */
+  focused?: boolean;
+  disabled?: boolean;
+  optional?: boolean;
+}
+
+const { label, kind = 'text', value = '', placeholder = '', hint, error, checked = false, focused = false, disabled = false, optional = false } = Astro.props;
+const tick = kind === 'checkbox' || kind === 'switch';
+---
+
+{tick ? (
+  <label class="tick" data-kind={kind} data-on={String(checked)} data-off={String(disabled)}>
+    <i>{kind === 'checkbox' && checked && <Icon name="checkmark" size={14} weight={3} />}</i>
+    <span>{label}{hint && <small>{hint}</small>}</span>
+  </label>
+) : (
+  <label class="field" data-kind={kind} data-error={String(!!error)} data-focus={String(focused)} data-off={String(disabled)}>
+    <span class="name" data-hidden={String(kind === 'search')}>{label}{optional && <em>Optional</em>}</span>
+    <span class="box">
+      {kind === 'search' && <Icon name="magnifyingglass" size={18} />}
+      <span class="value" data-empty={String(!value)}>{kind === 'password' && value ? '•'.repeat(value.length) : value || placeholder || (kind === 'search' ? label : '')}</span>
+      {kind === 'select' && <Icon name="chevron.up.chevron.down" size={16} />}
+    </span>
+    {(error || hint) && <small>{error || hint}</small>}
+  </label>
+)}
+
+<style>
+  .field { display: grid; gap: 7px; width: 100%; color: var(--db-text, #152233); font-size: 15px; }
+  .name { display: flex; justify-content: space-between; font-weight: 550; }
+  .name[data-hidden='true'] { display: none; }
+  .name em { font-style: normal; font-weight: 400; color: var(--db-text-secondary, #4E6177); }
+  .box { display: flex; align-items: center; gap: 9px; min-height: 46px; padding: 0 13px; border: 1px solid color-mix(in srgb, var(--db-text, #152233) 24%, var(--db-surface, #FFFFFF)); border-radius: var(--db-radius-md, 8px); background: var(--db-surface, #FFFFFF); font-size: 16px; }
+  .value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .value[data-empty='true'], .box :global(svg) { color: var(--db-text-secondary, #4E6177); }
+  .field[data-kind='textarea'] .box { align-items: flex-start; min-height: 108px; padding-block: 12px; }
+  .field[data-kind='textarea'] .value { white-space: normal; line-height: 1.45; }
+  .field[data-kind='search'] .box { min-height: 40px; border-color: transparent; background: color-mix(in srgb, var(--db-text, #152233) 6%, var(--db-surface, #FFFFFF)); font-size: 15px; }
+  .field[data-focus='true'] .box { border-color: var(--db-primary, #2E7BF6); box-shadow: 0 0 0 3px color-mix(in srgb, var(--db-primary, #2E7BF6) 22%, transparent); }
+  .field[data-focus='true'] .value::after { content: ''; display: inline-block; width: 1.5px; height: 1.15em; margin-left: 1px; vertical-align: text-bottom; background: var(--db-primary, #2E7BF6); }
+  .field[data-error='true'] .box { border-color: var(--db-danger, #DC2626); }
+  .field[data-error='true'] small { color: color-mix(in srgb, var(--db-danger, #DC2626) 82%, var(--db-text, #152233)); }
+  small { font-size: 14px; line-height: 1.4; color: var(--db-text-secondary, #4E6177); }
+  [data-off='true'] { opacity: 0.5; }
+  .tick { display: flex; align-items: flex-start; gap: 11px; color: var(--db-text, #152233); font-size: 15px; line-height: 1.4; }
+  .tick span { display: grid; gap: 2px; }
+  .tick i { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1.5px solid color-mix(in srgb, var(--db-text, #152233) 38%, var(--db-surface, #FFFFFF)); border-radius: 5px; color: var(--db-on-primary, #FFFFFF); }
+  .tick[data-on='true'] i { border-color: var(--db-primary, #2E7BF6); background: var(--db-primary, #2E7BF6); }
+  .tick[data-kind='switch'] { justify-content: space-between; flex-direction: row-reverse; }
+  .tick[data-kind='switch'] i { display: block; width: 42px; height: 25px; padding: 2px; border: 0; border-radius: 13px; background: color-mix(in srgb, var(--db-text, #152233) 26%, var(--db-surface, #FFFFFF)); }
+  .tick[data-kind='switch'] i::after { content: ''; display: block; width: 21px; height: 21px; border-radius: 50%; background: var(--db-surface, #FFFFFF); }
+  .tick[data-kind='switch'][data-on='true'] i { background: var(--db-primary, #2E7BF6); }
+  .tick[data-kind='switch'][data-on='true'] i::after { margin-left: 17px; }
+</style>

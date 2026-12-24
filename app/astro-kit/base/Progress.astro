@@ -1,0 +1,31 @@
+---
+// How far along something is, as a bar with its number.
+
+interface Props {
+  /** From 0 to 100. */
+  value: number;
+  label?: string;
+  /** What is written at the end of the label line. The percentage when left out. */
+  detail?: string;
+  tone?: 'primary' | 'success' | 'warning' | 'danger';
+}
+
+const { value, label, detail, tone = 'primary' } = Astro.props;
+const at = Math.max(0, Math.min(100, value));
+---
+
+<div class="progress" data-tone={tone}>
+  {label && <div class="line"><span>{label}</span><b>{detail ?? `${Math.round(at)}%`}</b></div>}
+  <div class="track"><i style={`width:${at}%`}></i></div>
+</div>
+
+<style>
+  .progress { --tone: var(--db-primary, #2E7BF6); display: grid; gap: 8px; width: 100%; font-size: 14px; }
+  .progress[data-tone='success'] { --tone: var(--db-success, #059669); }
+  .progress[data-tone='warning'] { --tone: var(--db-warning, #D97706); }
+  .progress[data-tone='danger'] { --tone: var(--db-danger, #DC2626); }
+  .line { display: flex; justify-content: space-between; gap: 12px; color: var(--db-text, #152233); }
+  .line b { font-weight: 550; color: var(--db-text-secondary, #4E6177); font-variant-numeric: tabular-nums; }
+  .track { height: 8px; overflow: hidden; border-radius: 4px; background: color-mix(in srgb, var(--tone) 16%, var(--db-surface, #FFFFFF)); }
+  .track i { display: block; height: 100%; border-radius: 4px; background: var(--tone); }
+</style>

@@ -1,0 +1,30 @@
+---
+// Who already uses it, in one quiet row.
+
+import WebSection from './WebSection.astro';
+
+interface Props {
+  /** The line before them: "Used every day at". */
+  label?: string;
+  /** Real customers only. A name on its own is written, one with a `src` is drawn. */
+  items: { name: string; src?: string }[];
+  tone?: 'plain' | 'raised' | 'primary' | 'dark';
+}
+
+const { label, items = [], tone = 'plain' } = Astro.props;
+---
+
+<WebSection tone={tone} space="small">
+  <div class="row">
+    {label && <p>{label}</p>}
+    <ul>{items.map(i => <li>{i.src ? <img src={i.src} alt={i.name} /> : i.name}</li>)}</ul>
+  </div>
+</WebSection>
+
+<style>
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 44px; }
+  p { margin: 0; color: var(--db-text-secondary, #4E6177); font-size: 15px; }
+  ul { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px 36px; margin: 0; padding: 0; list-style: none; }
+  li { color: var(--db-text-secondary, #4E6177); font-size: 19px; font-weight: 650; letter-spacing: -0.01em; }
+  img { display: block; height: 26px; width: auto; filter: grayscale(1); opacity: 0.75; }
+</style>

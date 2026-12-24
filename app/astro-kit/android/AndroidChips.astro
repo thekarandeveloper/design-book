@@ -1,0 +1,17 @@
+---
+// A row of filter chips, 32 tall with a corner of 8. The ones that are on carry a tick.
+
+import Icon from '../base/Icon.astro';
+
+interface Props { items: string[]; active?: string[]; /** Let the row run off the side, the way it scrolls. */ scroll?: boolean; }
+const { items = [], active = [], scroll = true } = Astro.props;
+---
+
+<div class="chips" data-scroll={String(scroll)}>{items.map(i => <span data-on={String(active.includes(i))}>{active.includes(i) && <Icon name="checkmark" size={16} weight={2.2} />}{i}</span>)}</div>
+
+<style>
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips[data-scroll='true'] { flex-wrap: nowrap; overflow: hidden; }
+  span { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 32px; padding: 0 16px; box-sizing: border-box; border: 1px solid var(--db-border, #D8E3EF); border-radius: 8px; color: var(--db-text-secondary, #4E6177); font-size: 14px; font-weight: 500; }
+  span[data-on='true'] { padding-left: 10px; border-color: transparent; background: color-mix(in srgb, var(--db-primary, #2E7BF6) 16%, var(--db-surface, #FFFFFF)); color: var(--db-text, #152233); }
+</style>

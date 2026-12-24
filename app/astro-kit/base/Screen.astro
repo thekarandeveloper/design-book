@@ -16,7 +16,8 @@ import shots from '../devices/devices.json';
 
 interface Props {
   title: string;
-  device?: 'iphone' | 'ipad' | 'laptop' | 'android' | 'web';
+  /** `none` is a bare rectangle: a post, a poster, a component on its own. */
+  device?: 'iphone' | 'ipad' | 'laptop' | 'android' | 'web' | 'none';
   width?: number;
   height?: number;
   grow?: boolean;
@@ -95,7 +96,8 @@ const SAFE = {
     Object.entries(shots).filter(([, v]) => v && v.safe).map(([k, v]) => [k, { top: v.safe[0], bottom: v.safe[1] }])
   ),
   android: { top: 24, bottom: 24 },
-  web: { top: 0, bottom: 0 }
+  web: { top: 0, bottom: 0 },
+  none: { top: 0, bottom: 0 }
 };
 const safe = SAFE[device] || SAFE.iphone;
 

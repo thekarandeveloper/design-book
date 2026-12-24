@@ -1,0 +1,56 @@
+---
+// Motion on a part of the page, with nothing running: CSS only.
+//
+// The time and the curve are what make motion look made by the same hand, so they come from
+// the project's own `--db-duration` and `--db-ease`. Anybody who has asked their machine for
+// less motion gets the finished state at once, which is also what a still picture shows.
+
+interface Props {
+  /** `rise` for most things, `fade` beside text, `scale` for one object, `wipe` for a picture. */
+  kind?: 'rise' | 'fade' | 'scale' | 'wipe' | 'slide';
+  /** Milliseconds before it starts. */
+  delay?: number;
+  /** Milliseconds it takes. The project's own when left out. */
+  duration?: number;
+  /** Bring the children in one after another, this many milliseconds apart. */
+  stagger?: number;
+  /** `scroll` plays as it is scrolled into view, `load` as the page opens. */
+  on?: 'load' | 'scroll';
+}
+
+const { kind = 'rise', delay = 0, duration, stagger = 0, on = 'load' } = Astro.props;
+---
+
+<div
+  class="reveal"
+  data-kind={kind}
+  data-stagger={String(stagger > 0)}
+  data-on={on}
+  style={`--at:${delay}ms;--each:${stagger}ms;${duration ? `--for:${duration}ms` : ''}`}
+><slot /></div>
+
+<style>
+  @media (prefers-reduced-motion: no-preference) {
+    .reveal[data-stagger='false'],
+    .reveal[data-stagger='true'] > :global(*) {
+      animation: var(--name, reveal-rise) var(--for, var(--db-duration, 520ms)) var(--db-ease, cubic-bezier(0.22, 1, 0.36, 1)) var(--at) both;
+    }
+    .reveal[data-kind='fade'] { --name: reveal-fade; }
+    .reveal[data-kind='scale'] { --name: reveal-scale; }
+    .reveal[data-kind='wipe'] { --name: reveal-wipe; }
+    .reveal[data-kind='slide'] { --name: reveal-slide; }
+    .reveal[data-stagger='true'] > :global(:nth-child(2)) { animation-delay: calc(var(--at) + var(--each)); }
+    .reveal[data-stagger='true'] > :global(:nth-child(3)) { animation-delay: calc(var(--at) + var(--each) * 2); }
+    .reveal[data-stagger='true'] > :global(:nth-child(4)) { animation-delay: calc(var(--at) + var(--each) * 3); }
+    .reveal[data-stagger='true'] > :global(:nth-child(5)) { animation-delay: calc(var(--at) + var(--each) * 4); }
+    .reveal[data-stagger='true'] > :global(:nth-child(n + 6)) { animation-delay: calc(var(--at) + var(--each) * 5); }
+    @supports (animation-timeline: view()) {
+      .reveal[data-on='scroll'][data-stagger='false'] { animation-timeline: view(); animation-range: entry 5% entry 65%; animation-duration: auto; animation-delay: 0ms; }
+    }
+  }
+  @keyframes reveal-rise { from { opacity: 0; transform: translateY(18px); } }
+  @keyframes reveal-fade { from { opacity: 0; } }
+  @keyframes reveal-scale { from { opacity: 0; transform: scale(0.94); } }
+  @keyframes reveal-slide { from { opacity: 0; transform: translateX(-24px); } }
+  @keyframes reveal-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+</style>

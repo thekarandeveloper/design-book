@@ -1,0 +1,101 @@
+{
+  "landing": {
+    "kind": "web", "about": "a page that gets somebody to start", "title": "Landing",
+    "blocks": [
+      { "use": "web/WebNav", "props": { "brand": "Brand", "links": ["Product", "Pricing", "Help"], "second": "Sign in", "action": "Start free" } },
+      { "use": "web/WebHero", "props": { "title": "The result they get, in nine words", "lead": "Who it is for and what changes for them, in two short sentences.", "action": "Start free", "second": "See how it works", "note": "What takes away the last doubt goes here." } },
+      { "use": "web/WebFeatures", "props": { "title": "What it does", "layout": "list", "items": [
+        { "title": "The first reason", "body": "What it does and what that saves them, in words they would use themselves." },
+        { "title": "The second reason", "body": "One thing to each row. If two rows say the same thing, one of them goes." },
+        { "title": "The third reason", "body": "Three are read. Six are skipped." } ] } },
+      { "use": "web/WebSplit", "props": { "tone": "raised", "title": "The one thing nobody else does", "body": "Say it plainly, then show it in the product beside these words.", "points": ["A fact that can be checked", "Another one"], "media": { "label": "The product doing exactly this" } } },
+      { "use": "web/WebFAQ", "props": { "items": [
+        { "q": "The question that stops most people", "a": "The answer, straight." },
+        { "q": "What does it cost?", "a": "The price, and what happens after the trial." },
+        { "q": "What happens to my data?", "a": "Where it is kept and how to take it out." } ] } },
+      { "use": "web/WebCTA", "props": { "title": "The same promise, one last time", "action": "Start free" } },
+      { "use": "web/WebFooter", "props": { "brand": "Brand", "line": "What this is, in one line.", "columns": [ { "title": "Product", "links": ["Features", "Pricing"] }, { "title": "Company", "links": ["About", "Contact"] } ], "legal": "Company name and place" } }
+    ]
+  },
+  "pricing": {
+    "kind": "web", "about": "plans, what each adds, and the questions about money", "title": "Pricing",
+    "blocks": [
+      { "use": "web/WebNav", "props": { "brand": "Brand", "links": ["Product", "Pricing", "Help"], "active": "Pricing", "action": "Start free" } },
+      { "use": "web/WebPricing", "props": { "title": "Pay for what you use", "lead": "What is free, and what makes somebody move up.", "plans": [
+        { "name": "Free", "price": "₹0", "who": "Who this one is for", "includes": ["The main thing", "One person"], "action": "Start free" },
+        { "name": "Pro", "price": "₹299", "per": "a month", "who": "Who this one is for", "includes": ["Everything in Free", "What it adds", "And this"], "action": "Start with Pro", "main": true },
+        { "name": "Team", "price": "₹999", "per": "a month", "who": "Who this one is for", "includes": ["Everything in Pro", "What it adds"], "action": "Talk to us" } ], "small": "Tax, refunds and how to stop, in one line." } },
+      { "use": "web/WebCompare", "props": { "title": "Side by side", "ours": 1, "columns": ["Free", "Pro", "Team"], "rows": [
+        { "label": "The main thing", "cells": [true, true, true] }, { "label": "People", "cells": ["1", "3", "No limit"] }, { "label": "The extra", "cells": [false, true, true] } ] } },
+      { "use": "web/WebFAQ", "props": { "items": [ { "q": "Can I stop at any time?", "a": "How, and what happens to what they made." }, { "q": "How do I pay?", "a": "The ways that work here." } ] } },
+      { "use": "web/WebFooter", "props": { "brand": "Brand", "legal": "Company name and place" } }
+    ]
+  },
+  "dashboard": {
+    "kind": "web", "about": "an app's home: a few numbers, one chart, the latest records", "title": "Dashboard",
+    "blocks": [
+      { "use": "web/AppShell", "props": { "brand": "Brand", "title": "Overview", "active": "Overview", "nav": [ { "label": "Overview", "icon": "house" }, { "label": "Orders", "icon": "doc.text", "count": 12 }, { "label": "Customers", "icon": "person.2" }, { "label": "Settings", "icon": "gear", "section": "Account" } ], "user": { "name": "Asha Rao", "detail": "Owner" } }, "children": [
+        { "use": "web/WebTabs", "slot": "actions", "props": { "kind": "pills", "items": ["Week", "Month", "Year"], "active": "Month" } },
+        { "use": "web/AppKpis", "props": { "items": [
+          { "label": "Sales", "value": "₹4.82L", "change": "12%", "up": true, "since": "on last month", "trend": [31, 34, 33, 38, 41, 48] },
+          { "label": "Orders", "value": "318", "change": "4%", "up": true, "since": "on last month", "trend": [51, 49, 55, 53, 58, 61] },
+          { "label": "Returned", "value": "2.1%", "change": "0.4%", "up": true, "good": false, "since": "on last month", "trend": [14, 15, 15, 17, 18, 21] } ] } },
+        { "use": "web/AppGrid", "props": { "widths": "2 1" }, "children": [
+          { "use": "web/AppPanel", "props": { "title": "Sales by week", "note": "In thousands" }, "children": [ { "use": "base/Chart", "props": { "kind": "bar", "prefix": "₹", "suffix": "k", "names": ["This month", "Last month"], "data": [ { "label": "Week 1", "value": 96, "before": 88 }, { "label": "Week 2", "value": 118, "before": 104 }, { "label": "Week 3", "value": 121, "before": 119 }, { "label": "Week 4", "value": 147, "before": 119 } ] } } ] },
+          { "use": "web/AppPanel", "props": { "title": "Where they came from" }, "children": [ { "use": "base/Chart", "props": { "kind": "donut", "data": [ { "label": "Shop", "value": 164 }, { "label": "Website", "value": 98 }, { "label": "Phone", "value": 56 } ] } } ] } ] },
+        { "use": "web/AppPanel", "props": { "title": "Latest orders", "flush": true, "fill": true }, "children": [ { "use": "web/AppTable", "props": { "columns": [ { "label": "Customer" }, { "label": "Order" }, { "label": "State" }, { "label": "Amount", "align": "right" } ], "rows": [
+          [ { "person": "Meera Iyer" }, "Order 1042", { "badge": "Paid", "tone": "success" }, "₹2,480" ],
+          [ { "person": "Rohan Das" }, "Order 1041", { "badge": "Waiting", "tone": "warning" }, "₹1,150" ],
+          [ { "person": "Zoya Khan" }, "Order 1040", { "badge": "Paid", "tone": "success" }, "₹3,900" ] ] } } ] }
+      ] }
+    ]
+  },
+  "sign-in": {
+    "kind": "web", "about": "signing in, on a surface in the middle", "title": "Sign in", "grow": false,
+    "blocks": [ { "use": "web/WebForm", "props": { "card": true, "title": "Sign in", "lead": "One line about what is on the other side.", "fields": [ { "label": "Email", "kind": "email", "placeholder": "you@example.com" } ], "action": "Send me a code", "note": "What happens next, and what the address is used for." } } ]
+  },
+  "ios-home": {
+    "kind": "ios", "about": "an app's first tab: a title, two numbers, today's list", "title": "Home",
+    "blocks": [
+      { "use": "ios/IOSNavBar", "props": { "title": "Today", "large": true, "border": false, "transparent": true } },
+      { "use": "base/Stack", "props": { "gap": 24, "padding": "8px 0 120px" }, "children": [
+        { "use": "base/Stack", "props": { "padding": "0 16px" }, "children": [ { "use": "web/AppGrid", "props": { "gap": 12, "keep": true }, "children": [ { "use": "ios/IOSStatCard", "props": { "label": "This week", "value": "5 of 7", "trend": [2, 3, 3, 4, 5, 4, 6], "chart": "bar" } }, { "use": "ios/IOSStatCard", "props": { "label": "Average", "value": "42 min", "trend": [30, 34, 31, 38, 40, 39, 42] } } ] } ] },
+        { "use": "ios/IOSGroupedList", "props": { "header": "Next" }, "children": [ { "use": "ios/IOSListRow", "props": { "title": "The first thing to do", "subtitle": "When, or how long", "chevron": true } }, { "use": "ios/IOSListRow", "props": { "title": "The second", "subtitle": "When, or how long", "chevron": true } } ] } ] },
+      { "use": "ios/IOSTabBar", "props": { "tabs": [ { "label": "Today", "icon": "house", "active": true }, { "label": "Progress", "icon": "chart.bar" }, { "label": "You", "icon": "person" } ] } }
+    ], "grow": false
+  },
+  "ios-settings": {
+    "kind": "ios", "about": "a settings screen", "title": "Settings",
+    "blocks": [
+      { "use": "ios/IOSNavBar", "props": { "title": "Settings", "large": true, "border": false, "transparent": true } },
+      { "use": "base/Stack", "props": { "gap": 22, "padding": "8px 0 60px" }, "children": [
+        { "use": "ios/IOSGroupedList", "children": [ { "use": "ios/IOSListRow", "props": { "title": "Asha Rao", "subtitle": "Account and sign in", "icon": "person.circle", "chevron": true } } ] },
+        { "use": "ios/IOSGroupedList", "props": { "header": "Reminders" }, "children": [ { "use": "ios/IOSListRow", "props": { "title": "Time", "value": "8:00", "chevron": true } }, { "use": "ios/IOSListRow", "props": { "title": "Days", "value": "Every day", "chevron": true } } ] },
+        { "use": "ios/IOSGroupedList", "children": [ { "use": "ios/IOSListRow", "props": { "title": "Sign out", "destructive": true, "chevron": false } } ] } ] }
+    ]
+  },
+  "ios-welcome": {
+    "kind": "ios", "about": "one onboarding screen", "title": "Welcome", "grow": false, "background": "var(--db-surface, #FFFFFF)",
+    "blocks": [ { "use": "ios/IOSStatusBar" }, { "use": "ios/IOSWelcome", "props": { "title": "One promise, said plainly", "body": "What they will be able to do by the end of today.", "action": "Get started", "second": "I already have an account", "step": 1, "steps": 3 } } ]
+  },
+  "ios-paywall": {
+    "kind": "ios", "about": "asking for money, with the terms in view", "title": "Paywall", "grow": false, "background": "var(--db-background, #FFFFFF)",
+    "blocks": [ { "use": "ios/IOSStatusBar" }, { "use": "ios/IOSPaywall", "props": { "title": "What Pro lets them do", "points": ["The thing they just tried to do", "The next best reason", "The one they will thank you for"], "plans": [ { "name": "Yearly", "price": "₹1,499", "detail": "₹125 a month", "selected": true }, { "name": "Monthly", "price": "₹199", "detail": "Stop at any time" } ], "action": "Start 7 days free", "terms": "Free for 7 days, then ₹1,499 a year. Stop at any time in Settings." } } ]
+  },
+  "android-list": {
+    "kind": "android", "about": "search, filters and a list, with the one button that adds", "title": "List", "grow": false,
+    "blocks": [
+      { "use": "android/AndroidStatusBar" },
+      { "use": "android/AndroidSearchBar", "props": { "placeholder": "Search customers", "user": "Asha Rao" } },
+      { "use": "base/Stack", "props": { "padding": "4px 16px 8px" }, "children": [ { "use": "android/AndroidChips", "props": { "items": ["All", "Owes money", "Paid", "This week"], "active": ["All"] } } ] },
+      { "use": "android/AndroidListItem", "props": { "title": "Meera Iyer", "subtitle": "Paid yesterday", "avatar": true, "trailing": "₹2,480" } },
+      { "use": "android/AndroidListItem", "props": { "title": "Rohan Das", "subtitle": "Owes since Monday", "avatar": true, "trailing": "₹1,150" } },
+      { "use": "android/AndroidListItem", "props": { "title": "Zoya Khan", "subtitle": "Paid today", "avatar": true, "trailing": "₹3,900" } },
+      { "use": "android/AndroidFAB", "props": { "icon": "plus", "label": "Add" } }
+    ]
+  },
+  "post": {
+    "kind": "social", "about": "a square post, one idea", "title": "Post", "width": 1080, "height": 1080, "device": "none", "grow": false,
+    "blocks": [ { "use": "social/SocialCard", "props": { "title": "One idea, in the words people say it in", "body": "The one line that makes them believe it.", "brand": "Brand", "foot": "The address" } } ]
+  }
+}
