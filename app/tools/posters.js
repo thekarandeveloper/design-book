@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { withPage, draw, pictures } from './chrome.js';
+import { withPage, draw, pictures, brokenPage } from './chrome.js';
 
 export function cacheRoot(boardRoot) {
   const base = process.platform === 'darwin'
@@ -37,6 +37,31 @@ export function posterFiles(boardRoot, id, kind) {
   };
 }
 
+// What is on disk is held for a moment. The board asks for every frame's picture each time
+// it reads the board, which is a file read and a stat for each of fifty frames on every
+// poll, and nearly always the same answer. Whatever this module writes or throws away is
+// forgotten at once, so a picture drawn here is reported the moment it exists; one written
+// by another window on the same board is seen a couple of seconds later.
+const onDisk = new Map();   // meta file -> { at, meta, img } or { at, none: true }
+const HOLD = 2000;
+function diskPoster(boardRoot, id) {
+  const files = posterFiles(boardRoot, id, 'jpg');
+  const had = onDisk.get(files.meta);
+  if (had && Date.now() - had.at < HOLD) return had;
+  let seen = { at: Date.now(), none: true };
+  try {
+    const meta = JSON.parse(fs.readFileSync(files.meta, 'utf8'));
+    // A picture of a frame with a phone round it is a PNG, because the board has to show
+    // through where the chassis is not. Everything else is a JPEG, which is a quarter of
+    // the weight for the same thumbnail.
+    const img = posterFiles(boardRoot, id, meta.kind).img;
+    if (fs.existsSync(img)) seen = { at: Date.now(), meta, img };
+  } catch (_) {}
+  onDisk.set(files.meta, seen);
+  return seen;
+}
+const forgetDisk = (boardRoot, id) => onDisk.delete(posterFiles(boardRoot, id, 'jpg').meta);
+
 // What a picture is of.
 //
 // A poster is current when everything it is a picture of is what it was drawn from: the
@@ -53,15 +78,13 @@ export function posterFiles(boardRoot, id, kind) {
 // across a 474 wide frame is not a slightly old board, it is a board of squashed screens,
 // and that is what the day the device arrived looked like from far enough out to see
 // posters rather than pages. One of those is thrown away and the frame waits for its own.
+
 export function readPoster(boardRoot, id, want) {
   try {
-    const files = posterFiles(boardRoot, id, 'jpg');
-    const meta = JSON.parse(fs.readFileSync(files.meta, 'utf8'));
-    // A picture of a frame with a phone round it is a PNG, because the board has to show
-    // through where the chassis is not. Everything else is a JPEG, which is a quarter of
-    // the weight for the same thumbnail.
-    files.img = posterFiles(boardRoot, id, meta.kind).img;
-    if (!fs.existsSync(files.img)) return null;
+    const seen = diskPoster(boardRoot, id);
+    if (seen.none) return null;
+    const meta = seen.meta;
+    const files = { img: seen.img };
     if (want && 'width' in want && (meta.width !== want.width || meta.height !== want.height)) return null;
     // The device, drawn or not, is part of what the picture is of.
     //
@@ -93,11 +116,17 @@ const MOST_FRAME = 16000;
 async function capture({ url, width, height }) {
   const w = Math.max(200, Math.round(width));
   const h = Math.min(MOST_FRAME, Math.max(200, Math.round(height)));
-  return withPage({ viewport: { width: w, height: h, deviceScaleFactor: 1 }, calm: true }, async page => {
+  // Ninety seconds at most: loading, every picture, holding still and the shot itself are
+  // each capped inside, and this is the cap on all of them together, so a page that hangs
+  // ends as a frame with no picture rather than one that says it is drawing for ever.
+  return withPage({ viewport: { width: w, height: h, deviceScaleFactor: 1 }, calm: true, limit: 90000 }, async page => {
     const res = await draw(page, url, { still: true });
     // A page that answered with an error is not a picture of the frame, and showing it
-    // would read as though the design itself were broken.
-    if (!res || res.status() >= 400) throw new Error(`the page answered ${res ? res.status() : 'nothing'}`);
+    // would read as though the design itself were broken. Nor is the board's own card
+    // saying the page did not compile, whatever it was answered with.
+    if (!res) throw new Error('the page answered nothing');
+    const broken = await brokenPage(page, res);
+    if (broken) throw new Error(broken);
     // How tall the page really is.
     //
     // A frame nobody has measured is the board's default height, and the picture was taken
@@ -181,6 +210,7 @@ async function lane() {
       kind, scale, at: Date.now()
     };
     fs.writeFileSync(files.meta, JSON.stringify(meta));
+    forgetDisk(job.root, job.id);
     job.done({ ok: true, ...meta });
   } catch (err) {
     job.done({ ok: false, why: err.message });
@@ -208,6 +238,7 @@ export function ensurePoster({ root, id, shot, want, ready }) {
 
 // A frame whose page changed has a poster that is no longer a picture of it.
 export function forgetPoster(boardRoot, id) {
+  forgetDisk(boardRoot, id);
   const jpg = posterFiles(boardRoot, id, 'jpg');
   for (const f of [jpg.img, jpg.meta, posterFiles(boardRoot, id, 'png').img]) {
     try { fs.unlinkSync(f); } catch (_) {}

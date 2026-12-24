@@ -305,7 +305,11 @@ export class AstroSource {
               fs: { allow: [this.root, this.studioRoot, this.appDir, path.dirname(this.studioRoot)], strict: false },
               // The page is served from the board's origin, so its live-reload socket cannot
               // be found from the page's own address. It is given one.
-              hmr: { host: '127.0.0.1', port: hmr, protocol: 'ws' }
+              //
+              // No error overlay. The compiler pushes a compile error to every page connected to
+              // it, so a frame or an export of a page that was fine came out as another page's
+              // stack trace. A broken page says so in its own frame (whyBroken) instead.
+              hmr: { host: '127.0.0.1', port: hmr, protocol: 'ws', overlay: false }
             },
             resolve: {
               // The pages are reached through a symlink, and Vite resolves a module id to

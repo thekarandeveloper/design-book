@@ -18,9 +18,9 @@ import {
 } from './preview-route.js';
 import { writeRules, rulesBody } from './rules.js';
 import { shoot, findBrowser, shootSection } from './export.js';
-import { check } from './check.js';
+import { check, CHECK_LIMIT } from './check.js';
 import { readPalette } from './palette.js';
-import { createBoard } from './board.js';
+import { createBoard, boardRoutes } from './board.js';
 import { runSetup } from './setup.js';
 import { measureHeight, stopMeasuring } from './measure.js';
 import { ensurePoster, readPoster, forgetPoster, cacheRoot } from './posters.js';
@@ -121,6 +121,12 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // `assets.json` is a list of the repo's pictures, rewritten by every rescan. It never
   // changes how a page looks, and while it counted here each rescan threw away every
   // picture on the board at once: zoom out, and a wall of frames saying they were drawing.
+  // Bumped whenever something the board shows may have changed: the watcher's every event in
+  // the board folder or the project, and every route here that writes a page. What is held
+  // between polls (the list of frames, the look of every page) is held for one generation.
+  let boardGen = 0;
+  const boardChanged = () => { boardGen++; };
+
   const notLook = new Set(['pages', 'refs', 'exports', 'refs.json', 'checks.json', 'studio.json', 'assets.json']);
   const renderCode = ['astro.js', 'render-page.mjs', 'posters.js'];
   const stampFiles = (h, root, skip) => {
@@ -133,10 +139,17 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
       try { const st = fs.statSync(full); h.update(`${full}\0${Math.round(st.mtimeMs)}\0${st.size}\n`); } catch (_) {}
     }
   };
-  let lookSeen = { at: 0, value: '' };
+  // Worked out again when something in the board folder changes (the watcher says so, see
+  // `boardChanged`) or the project's tokens do, and otherwise every ten seconds, for the
+  // files nothing watches. It was every second, which was a walk of the whole board
+  // folder, the kit and the renderer once a second for as long as the board was polled.
+  let lookSeen = { at: 0, gen: -1, tokens: null, value: '' };
   function posterLook() {
     const now = Date.now();
-    if (lookSeen.value && now - lookSeen.at < 1000) return lookSeen.value;
+    if (lookSeen.value && lookSeen.gen === boardGen && lookSeen.tokens === astro.tokens
+      && now - lookSeen.at < 10000) return lookSeen.value;
+    const gen = boardGen;
+    const tokens = astro.tokens;
     const h = crypto.createHash('sha1');
     h.update(astro.tokens || '');
     stampFiles(h, studioRoot, name => notLook.has(name) || /^CLAUDE.*\.md$/.test(name));
@@ -144,7 +157,7 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     for (const f of renderCode.map(name => path.join(astro.appDir, 'tools', name))) {
       try { const st = fs.statSync(f); h.update(`${f}\0${Math.round(st.mtimeMs)}\n`); } catch (_) {}
     }
-    lookSeen = { at: now, value: h.digest('hex').slice(0, 16) };
+    lookSeen = { at: now, gen, tokens, value: h.digest('hex').slice(0, 16) };
     return lookSeen.value;
   }
   // Whether a picture is of the frame as it is now: the same look, and its own file the
@@ -169,8 +182,31 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
 
   // The board document and its sections live in their own file: it is the one thing
   // here that is a format rather than a mechanism.
+  // The board file, read once for each time it changes rather than once for each time it is
+  // asked about. Reading the board for the board's poll asked for it six times (the frames'
+  // places, the sections, the arrangement, the HTML question, the name, the project), and
+  // the poll comes every few seconds from every window. A stat says whether it changed;
+  // what comes back is parsed afresh each time, so nobody holding one can change another's.
+  const heldJson = new Map(); // file -> { stamp, text }
+  const stampOf = file => {
+    try {
+      const st = fs.statSync(file, { bigint: true });
+      return `${st.mtimeNs}|${st.size}|${st.ino}`;
+    } catch (_) { return ''; }
+  };
+  const readJsonHeld = (file, fallback) => {
+    const stamp = stampOf(file);
+    if (!stamp) { heldJson.delete(file); return fallback; }
+    let had = heldJson.get(file);
+    if (!had || had.stamp !== stamp) {
+      try { had = { stamp, text: fs.readFileSync(file, 'utf8') }; } catch (_) { return fallback; }
+      heldJson.set(file, had);
+    }
+    try { return JSON.parse(had.text); } catch (_) { return fallback; }
+  };
+  const writeJsonHeld = (file, value) => { heldJson.delete(file); writeJson(file, value); };
   const { boardPath, readBoard, writeBoard, listSections } =
-    createBoard({ studioRoot, boardFile, readJson, writeJson, slug });
+    createBoard({ studioRoot, boardFile, readJson: readJsonHeld, writeJson: writeJsonHeld, slug });
   const config = readBoard;
 
 
@@ -419,10 +455,68 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     });
   }
 
+  // Every frame on the board, held between asks.
+  //
+  // Working it out stats every page and every file each page was built from, reads the head
+  // of every page and the board file, and it was done afresh for every question: the
+  // board's poll, every picture a frame asked for, every check. It is held now for as long
+  // as nothing has changed, which the watcher says (`boardChanged`), and the board file's
+  // own stamp says for that file. A second and a half at most even so, because a page built
+  // from a project file nobody watches still has to notice that file changing.
+  let pagesHeld = { at: 0, key: '', value: null };
+  function listPages() {
+    const key = `${boardGen}|${stampOf(boardPath())}|${pagesHome()}|${live && live.url}|${live && live.routes ? live.routes.join(' ') : ''}`;
+    const now = Date.now();
+    if (!pagesHeld.value || pagesHeld.key !== key || now - pagesHeld.at > 1500) {
+      pagesHeld = { at: now, key, value: readPages() };
+    }
+    // A copy of the list, so a caller sorting or filtering it in place cannot change what
+    // the next caller is handed.
+    return pagesHeld.value.slice();
+  }
+
+  // One name for a frame, from whatever somebody has in hand.
+  //
+  // `/__api/studio` hands out a frame's id, its file and its title, and an agent reaching
+  // for a frame reaches for whichever it read last: `{"page":"pages/01-life.astro"}` was
+  // answered "no such frame" three times by routes that only knew the id. So every route
+  // that takes a frame takes any of them: the id, the file as `/__api/studio` gives it, the
+  // file as the repo has it, the bare file name with or without its extension, the
+  // absolute path, or the title.
+  function findFrame(want, pages = listPages()) {
+    const asked = String(want === undefined || want === null ? '' : want).trim();
+    if (!asked) return null;
+    const lower = asked.toLowerCase();
+    const full = path.isAbsolute(asked) ? path.resolve(asked) : '';
+    const base = p => (p.file ? path.basename(p.file) : '');
+    const tests = [
+      p => p.id === asked,
+      p => p.file === asked || p.sourceFile === asked,
+      p => !!full && p.path === full,
+      p => p.id === 'exp:' + asked || p.id === 'canvas:' + asked || p.id === 'live:' + asked,
+      p => base(p) === asked,
+      p => p.source === 'canvas' && base(p).replace(/\.[^.]+$/, '') === asked,
+      p => p.title === asked,
+      p => String(p.title || '').toLowerCase() === lower
+    ];
+    for (const test of tests) {
+      const hit = pages.find(test);
+      if (hit) return hit;
+    }
+    // The file as it is named from the repo, `.designbook/pages/01-life.astro`.
+    const inBoard = asked.replace(/^\.\//, '');
+    const folder = path.basename(studioRoot) + '/';
+    if (inBoard.startsWith(folder)) return findFrame(inBoard.slice(folder.length), pages);
+    return null;
+  }
+  const noFrame = want =>
+    `no such frame: "${String(want || '')}". A frame is named by its id (exp:01-home), its file ` +
+    'as /__api/studio gives it (pages/01-home.astro), the file name (01-home.astro or 01-home), or its title';
+
   // A screen is either a JSON file that the visual editor owns, or a plain .html file
   // that the repo already had. Both belong on the same board: a repo that has been
   // mocking screens in HTML should not have to convert anything to be seen.
-  function listPages() {
+  function readPages() {
     const out = [];
     for (const file of list(pagesDir(), /\.json$/)) {
       const doc = readJson(pagesDir(file), {});
@@ -638,16 +732,40 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
   // An agent runs in a terminal and cannot call into the editor, but it can write a
   // file. One frame id per line in `.designbook/.working` and the board shows that frame as
   // being worked on; remove the line, or the file, and the board loads what was made.
-  function working() {
+  //
+  // An agent that dies leaves its lines behind, and the frames it named said "Being
+  // designed" for ever, with nothing on the board to say why. So the file counts for a
+  // quarter of an hour after it was last written: an agent still at work writes it again,
+  // and one that has gone stops being believed. `/__api/studio` says how old the file is
+  // and which frames an expired one still names, so the board can offer to clear it;
+  // `PUT /__api/working` with no ids does.
+  //
+  // A line may name its frame any way `findFrame` understands, and is handed on as the
+  // frame's id, which is what the board matches on.
+  const WORKING_FOR = 15 * 60 * 1000;
+  let workingWarned = 0;
+  function workingState() {
+    let st;
+    try { st = fs.statSync(dir('.working')); } catch (_) { return { ids: [], since: 0, expired: false, left: [] }; }
+    let lines = [];
     try {
-      return fs.readFileSync(dir('.working'), 'utf8')
+      lines = fs.readFileSync(dir('.working'), 'utf8')
         .split('\n')
         .map(l => l.trim())
         .filter(l => l && !l.startsWith('#'));
-    } catch (_) {
-      return [];
+    } catch (_) {}
+    const pages = lines.length ? listPages() : [];
+    const ids = lines.map(l => (findFrame(l, pages) || { id: l }).id);
+    const since = Math.round(st.mtimeMs);
+    const expired = Date.now() - st.mtimeMs > WORKING_FOR;
+    if (expired && ids.length && workingWarned !== since) {
+      workingWarned = since;
+      console.log(`[design book] .designbook/.working was last written ${Math.round((Date.now() - st.mtimeMs) / 60000)} minutes ago; ` +
+        `not showing ${ids.join(', ')} as being designed any more. PUT /__api/working with no ids clears it.`);
     }
+    return { ids: expired ? [] : ids, since, expired, left: expired ? ids : [] };
   }
+  function working() { return workingState().ids; }
 
   // Checking a frame, and what came of it.
   //
@@ -664,7 +782,7 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     } catch (_) { return []; }
   }
 
-  const readChecks = () => readJson(dir('checks.json'), {}) || {};
+  const readChecks = () => readJsonHeld(dir('checks.json'), {}) || {};
 
   // Where an exported frame lands: the Desktop, where a file you are about to use goes,
   // rather than inside the repo where it would have to be found and then moved.
@@ -678,11 +796,17 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
     const page = listPages().find(p => p.id === id);
     if (!page || !page.url) return;
     const url = page.url.startsWith('http') ? page.url : `http://localhost:${servePort}${page.url}`;
-    checking.add(id);
     let issues = [];
     let failed = '';
+    // The check has its own end inside the browser (check.js), and this is the end of the
+    // whole of it, the wait for a free page included: whatever happens, the frame is told
+    // something within the limit and the next check starts.
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`timed out after ${Math.round(CHECK_LIMIT / 1000)} s`)), CHECK_LIMIT + 2000);
+    });
     try {
-      issues = await check({
+      issues = await Promise.race([late, check({
         url,
         width: page.frame.width,
         height: page.frame.height,
@@ -692,27 +816,62 @@ export function studioPlugin({ appRoot, studioRoot, repoRoot, boardFile }) {
         // does not turn it into a poster.
         screen: !page.sized || isScreenSize(page.frame.width, page.frame.height),
         // Tap targets are a screen's problem. A poster has no taps in it.
-        touch: (!page.sized || isScreenSize(page.frame.width, page.frame.height)) && page.frame.width <= 500
-      });
+        touch: (!page.sized || isScreenSize(page.frame.width, page.frame.height)) && page.frame.width <= 500,
+        limit: CHECK_LIMIT
+      })]);
     } catch (err) {
       failed = err.message;
+    } finally {
+      clearTimeout(timer);
     }
-    checking.delete(id);
     const all = readChecks();
     all[id] = { at: new Date().toISOString(), title: page.title, issues, failed };
     writeJson(dir('checks.json'), all);
     return all[id];
   }
 
-  // One at a time: each one is a browser drawing a page.
-  let queue = Promise.resolve();
-  function queueCheck(ids) {
-    for (const id of ids) {
-      if (checking.has(id)) continue;
-      checking.add(id);          // shown as scanning from the moment it is asked for
-      queue = queue.then(() => { checking.delete(id); return runCheck(id); }).catch(() => {});
+  // Two at a time, each with an end. They were one long chain of promises, so a check that
+  // never finished held every check asked for after it, and every one of those frames said
+  // it was being analysed for as long as the board was open. Each one now ends within its
+  // limit (runCheck), and two run side by side, because they borrow pages from the one
+  // browser that is already open rather than each starting their own.
+  const CHECK_LANES = 2;
+  const checkWaiting = [];          // { id, resolve }, oldest first
+  const checkPromises = new Map();  // frame id -> when its check is done
+  let checksRunning = 0;
+  function pumpChecks() {
+    while (checksRunning < CHECK_LANES && checkWaiting.length) {
+      const job = checkWaiting.shift();
+      checksRunning++;
+      Promise.resolve()
+        .then(() => runCheck(job.id))
+        .catch(() => {})
+        .finally(() => {
+          checking.delete(job.id);
+          checkPromises.delete(job.id);
+          checksRunning--;
+          job.resolve();
+          pumpChecks();
+        });
     }
-    return queue;
+  }
+  // Answers when every frame asked for has been looked at. A frame can be named any way
+  // `findFrame` takes; a name that is no frame is passed over.
+  function queueCheck(ids) {
+    const pages = listPages();
+    const jobs = [];
+    for (const raw of ids) {
+      const found = findFrame(raw, pages);
+      if (!found) continue;
+      const id = found.id;
+      if (checkPromises.has(id)) { jobs.push(checkPromises.get(id)); continue; }
+      checking.add(id);          // shown as scanning from the moment it is asked for
+      const done = new Promise(resolve => checkWaiting.push({ id, resolve }));
+      checkPromises.set(id, done);
+      jobs.push(done);
+    }
+    pumpChecks();
+    return Promise.all(jobs);
   }
 
   // The pieces the board has made for itself.
@@ -1063,27 +1222,63 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // the board folder. Only then is it worth walking the project again, re-reading
       // every colour it uses, or asking the dev server which routes it serves: those are
       // the expensive parts, and the board's own files cannot change any of them.
+      // Whatever goes wrong in here, the board is still told: a rescan that threw used to
+      // end before the message, and every window went on showing the board from before.
       const refresh = (reason, source) => {
         rescan = rescan || !!source;
         clearTimeout(refreshing);
         refreshing = setTimeout(async () => {
           const walk = rescan;
           rescan = false;
-          if (walk) {
-            projectCache.value = null;
-            paletteCache.value = null;
-            readyCache.clear();
-            const cfg = liveConfig();
-            if (cfg && live && live.url) {
-              const wanted = cfg.routes || discoverRoutes(cfg.cwd);
-              live.routes = await resolveRoutes(live.url, wanted);
+          try {
+            if (walk) {
+              projectCache.value = null;
+              paletteCache.value = null;
+              readyCache.clear();
+              const cfg = liveConfig();
+              if (cfg && live && live.url) {
+                const wanted = cfg.routes || discoverRoutes(cfg.cwd);
+                live.routes = await routesWithin(live.url, wanted);
+                boardChanged();
+              }
             }
+            await writeIndex();
+            writeRulesFile();
+            freshenTokens();
+          } catch (err) {
+            server.config.logger.warn('[design book] could not read the board again: ' + err.message);
+          } finally {
+            server.ws.send({ type: 'custom', event: 'studio:changed', data: { reason } });
           }
-          await writeIndex();
-          writeRulesFile();
-          freshenTokens();
-          server.ws.send({ type: 'custom', event: 'studio:changed', data: { reason } });
         }, 300);
+      };
+
+      // Which spelling of each route the project serves, asked of its dev server, within a
+      // time. A dev server that takes every request and answers none of them kept the board
+      // at "routing" for good, an empty board saying it was starting the project. Past the
+      // limit the routes are taken as written, which is what happens to any one route that
+      // does not answer, and the frames show what the server does with them.
+      const ROUTING_LIMIT = 30000;
+      const routesWithin = async (url, wanted) => {
+        let timer;
+        try {
+          return await Promise.race([
+            // The spellings this board already holds, from its own file, so a folder with
+            // two boards keeps each board's own rather than whichever file live.js finds.
+            resolveRoutes(url, wanted, { boardFile: boardPath(), known: boardRoutes(readBoard()) }),
+            new Promise(resolve => {
+              timer = setTimeout(() => {
+                server.config.logger.warn(`[live] the dev server did not answer for its routes in ${ROUTING_LIMIT / 1000} s; using them as written`);
+                resolve(wanted);
+              }, ROUTING_LIMIT);
+            })
+          ]);
+        } catch (err) {
+          server.config.logger.warn('[live] could not ask the dev server for its routes: ' + err.message);
+          return wanted;
+        } finally {
+          clearTimeout(timer);
+        }
       };
 
       // The rules file says what the canvas is showing, so it is written from the same
@@ -1162,14 +1357,23 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // handing it an unchecked route shows that framework's 404 page in every frame.
           live.status = 'routing';
           const wanted = cfg.routes || discoverRoutes(cfg.cwd);
-          live.routes = await resolveRoutes(live.url, wanted);
+          live.routes = await routesWithin(live.url, wanted);
           live.status = 'running';
+          boardChanged();
           server.config.logger.info(`[live] ${live.routes.length} routes: ${live.routes.join(' ')}`);
           await writeIndex();
           writeRulesFile();
           watchProject(cfg.cwd);
           checkLink(line => server.config.logger.warn(line));
           server.ws.send({ type: 'custom', event: 'studio:live', data: { url: live.url } });
+        }).catch(err => {
+          // Nothing caught this, so a dev server that failed to start, or a project whose
+          // routes could not be read, left the board saying "starting" with nothing behind
+          // it. It says it failed now, and why, and the board stops waiting.
+          if (live.status === 'starting' || live.status === 'routing' || live.status === 'idle') live.status = 'failed';
+          live.why = err && err.message ? err.message : String(err);
+          server.config.logger.warn(`[live] ${cfg.command} could not be shown: ${live.why}`);
+          try { server.ws.send({ type: 'custom', event: 'studio:changed', data: { reason: 'live' } }); } catch (_) {}
         });
         server.httpServer?.on('close', () => live && live.stop());
       }
@@ -1196,9 +1400,13 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       });
 
       // Gone when the board is gone, so nobody talks to a port that answers something
-      // else now.
+      // else now. Only if it is still ours: a second window on the same board writes its
+      // own port here, and the first one closing took that away, leaving a live board that
+      // no agent could find.
       server.httpServer?.on('close', () => {
-        try { fs.unlinkSync(dir('.port')); } catch (_) {}
+        try {
+          if (servePort && fs.readFileSync(dir('.port'), 'utf8').trim() === String(servePort)) fs.unlinkSync(dir('.port'));
+        } catch (_) {}
       });
 
       // An agent asks for a check by writing `.designbook/.check`. The folder is watched
@@ -1218,7 +1426,16 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
       // These two are how an agent in a terminal talks to the board, and they are
       // dotfiles, which the dev server's watcher does not report. So they are checked a
       // second at a time: two stats, which costs nothing, and it never misses one.
-      const stamp = f => { try { return String(fs.statSync(f).mtimeMs); } catch (_) { return ''; } };
+      //
+      // Whether the file has expired is part of what is compared, so a frame left marked by
+      // an agent that has gone is let go the second its quarter of an hour is up, without
+      // waiting for anything else to happen.
+      const stamp = f => {
+        try {
+          const st = fs.statSync(f);
+          return `${st.mtimeMs}|${Date.now() - st.mtimeMs > WORKING_FOR ? 'old' : ''}`;
+        } catch (_) { return ''; }
+      };
       let lastWorking = stamp(dir('.working'));
       let wasWorking = working();
       const listen = setInterval(() => {
@@ -1313,6 +1530,9 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
         }
       };
 
+      // Anything the watcher reports, other than the files this server writes about itself,
+      // may change what the board shows, so what is held between polls is let go.
+      server.watcher.on('all', (_, file) => { if (!mine(file)) boardChanged(); });
       server.watcher.on('change', file => {
         history.touched();
         if (isComponent(file) || file.endsWith('catalog.jsx')) return invalidateCatalog();
@@ -1415,6 +1635,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               url: live ? live.url : '',
               cwd: cfg ? cfg.cwd : '',
               command: cfg ? cfg.command : '',
+              why: live && live.why ? live.why : '',
               output: live ? live.output.slice(-20).join('') : ''
             });
           }
@@ -1426,8 +1647,8 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // as though the design is broken. So the board asks first and shows that the
           // page is coming until it is really there.
           if (route === '/ready' && q.get('page')) {
-            const found = listPages().find(p => p.id === q.get('page'));
-            if (!found) return send({ ok: false, status: 0, why: 'no such frame' });
+            const found = findFrame(q.get('page'));
+            if (!found) return send({ ok: false, status: 0, why: noFrame(q.get('page')) });
             if (!found.url) return send({ ok: true, status: 200 });
 
             const url = found.url.startsWith('http')
@@ -1446,9 +1667,10 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // element does not draw the page again. See inspect.js.
           if (/^\/(scan|warm|element|audit|shot|remember|compare|undo|redo)/.test(route) && req.method === 'POST') {
             const asked = await body();
-            const found = listPages().find(p => p.id === (asked.page || ''));
+            const found = findFrame(asked.page);
             const gone = route === '/compare' || route === '/undo' || route === '/redo';
-            if (!gone && (!found || !found.url)) return send({ error: 'this frame has no page to read' }, 404);
+            if (!gone && !found) return send({ error: noFrame(asked.page) }, 404);
+            if (!gone && !found.url) return send({ error: 'this frame has no page to read' }, 404);
             const shots = path.join(cacheRoot(studioRoot), 'shots');
             const toUrl = f => (f.url.startsWith('http') ? f.url : `http://${req.headers.host || 'localhost:' + servePort}${f.url}`);
             const open = fresh => {
@@ -1627,6 +1849,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           if (route === '/history/revert' && req.method === 'POST') {
             const { sha } = await body();
             const back = await history.revert(String(sha || ''));
+            boardChanged();
             // The files on disk changed, so every frame is reading an older page now.
             if (back.ok) { try { server.ws.send({ type: 'custom', event: 'studio:changed', data: {} }); } catch (_) {} }
             return send(back);
@@ -1638,22 +1861,28 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // frame has changed since), and answers when it is done, so the board asks once
           // and then fetches. Drawing is queued, newest ask first, one page at a time.
           if (route === '/poster' && req.method === 'GET' && q.get('page')) {
-            const have = readPoster(posterRoot(), q.get('page'));
+            const have = readPoster(posterRoot(), (findFrame(q.get('page')) || { id: q.get('page') }).id);
             // `stale` takes the last picture even when the page has moved on since: a
             // frame being drawn again shows how it looked a moment ago, under a shimmer,
             // rather than an empty card.
             const old = q.get('stale') === '1';
             if (!have || (!old && !posterCurrent(have.meta))) { res.writeHead(404, JSONH); return res.end('{}'); }
+            // What is on disk is remembered for a moment (posters.js), so the picture may
+            // have been thrown away since by another window: that is no picture, not an error.
+            let bytes;
+            try { bytes = fs.readFileSync(have.file); } catch (_) { res.writeHead(404, JSONH); return res.end('{}'); }
             res.writeHead(200, {
               'Content-Type': have.kind === 'png' ? 'image/png' : 'image/jpeg',
               'Cache-Control': 'no-store'
             });
-            return res.end(fs.readFileSync(have.file));
+            return res.end(bytes);
           }
           if (route === '/poster' && req.method === 'POST') {
-            const { page: id, again } = await body();
-            const found = listPages().find(p => p.id === id);
-            if (!found || !found.url) return send({ ok: false, why: 'this frame has no page to draw' }, 404);
+            const { page: askedFor, again } = await body();
+            const found = findFrame(askedFor);
+            if (!found) return send({ ok: false, why: noFrame(askedFor) }, 404);
+            if (!found.url) return send({ ok: false, why: 'this frame has no page to draw' }, 404);
+            const id = found.id;
             const url = found.url.startsWith('http')
               ? found.url
               : `http://${req.headers.host || 'localhost:' + servePort}${found.url}`;
@@ -1701,15 +1930,25 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             return send({ queued: true });
           }
 
+          // Asked by every open board every few seconds, so it is kept to what is already
+          // held: the frames (listPages), the board file read once, every picture's meta from
+          // memory (posters.js) and the look every picture is compared with (posterLook).
           if (route === '/studio') {
             const pages = listPages();
+            const doc = readBoard();
+            const busy = workingState();
             return send({
               root: studioRoot,
               repo: repoRoot,
               board: boardPath(),
-              name: config().name || path.basename(repoRoot),
+              name: doc.name || path.basename(repoRoot),
               setup: { needed: setupNeeded(), running: settingUp, repo: repoRoot },
-              working: working(),
+              working: busy.ids,
+              // When `.designbook/.working` was last written (0 when there is none), and the
+              // frames an expired one still names: an agent that went away mid-design. The
+              // board can offer to clear them with PUT /__api/working.
+              workingSince: busy.since,
+              workingStale: busy.left,
               checking: [...checking],
               checks: readChecks(),
               // `poster` is when its picture was drawn, so a frame asks for the picture
@@ -1731,7 +1970,6 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               // puts them side by side: a row of phones reads across, a row of desktop
               // pages runs off the edge of any screen.
               arrange: (() => {
-                const doc = readBoard();
                 if (doc.arrange === 'down' || doc.arrange === 'across') return doc.arrange;
                 const sized = pages.filter(p => p.frame && p.frame.width);
                 const phones = sized.filter(p => p.frame.width <= 600).length;
@@ -1739,13 +1977,14 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               })(),
               // The question the board asks once: put the project's HTML files on it?
               // Unanswered and the project has some, the board asks.
-              scanHtml: typeof readBoard().scanHtml === 'boolean' ? readBoard().scanHtml : null,
+              scanHtml: typeof doc.scanHtml === 'boolean' ? doc.scanHtml : null,
               htmlFiles: htmlCount(),
-              refs: listRefs().length,
+              refs: list(dir('refs')).length,
               live: {
-                configured: !!liveConfig(),
+                configured: !!(doc.live && doc.live.command),
                 status: live ? live.status : 'idle',
-                url: live ? live.url : ''
+                url: live ? live.url : '',
+                why: live && live.why ? live.why : ''
               }
             });
           }
@@ -1899,6 +2138,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               tell({ step: 6, steps: 6, message: 'writing the rules and the index' });
               projectCache.value = null;
               paletteCache.value = null;
+              boardChanged();
               // Both were added before they existed, which a watcher cannot follow, so
               // the board's own folder is watched from here on.
               try { server.watcher.add([studioRoot, boardPath()]); } catch (_) {}
@@ -1932,6 +2172,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             if (req.method === 'PUT') {
               const incoming = await body();
               writeJson(file, { ...readJson(file, emptyPage(q.get('page'))), ...incoming });
+              boardChanged();
               return send({ ok: true });
             }
           }
@@ -1966,6 +2207,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               pagesDir(file),
               asAstro ? blankAstro(named, w, h, grow) : blankHtml(named, w, h, grow)
             );
+            boardChanged();
 
             // Where a new frame lands.
             //
@@ -1999,9 +2241,10 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // Thrown away, not destroyed: the file goes to .designbook/.trash, where it can be
           // fished back out. A page of the project is not ours to delete.
           if (route === '/frame/delete' && req.method === 'POST') {
-            const { page } = await body();
-            const found = listPages().find(p => p.id === page);
-            if (!found) return send({ error: 'no such frame' }, 404);
+            const { page: askedFor } = await body();
+            const found = findFrame(askedFor);
+            if (!found) return send({ error: noFrame(askedFor) }, 404);
+            const page = found.id;
             if (found.source !== 'canvas') {
               return send({ error: 'this frame is a page of the project; delete it there' }, 400);
             }
@@ -2010,6 +2253,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             fs.mkdirSync(dir('.trash'), { recursive: true });
             try { fs.renameSync(from, dir('.trash', name)); }
             catch (err) { return send({ error: err.message }, 500); }
+            boardChanged();
 
             const doc = readBoard();
             doc.sections = (doc.sections || []).map(b => ({
@@ -2018,16 +2262,25 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             }));
             delete doc.frames[page];
             writeBoard(doc);
-            return send({ ok: true, trashed: `.trash/${name}` });
+            return send({ ok: true, id: page, trashed: `.trash/${name}` });
           }
 
           if (route === '/check' && req.method === 'POST') {
             const { page, pages } = await body();
-            const ids = Array.isArray(pages) ? pages : [page].filter(Boolean);
-            if (!ids.length) return send({ error: 'which frame?' }, 400);
+            const asked = Array.isArray(pages) ? pages : [page].filter(Boolean);
+            if (!asked.length) return send({ error: 'which frame?' }, 400);
+            const known = listPages();
+            const named = asked.map(a => [a, findFrame(a, known)]);
+            const missing = named.filter(([, f]) => !f).map(([a]) => String(a));
+            if (missing.length === named.length) return send({ error: noFrame(missing[0]), missing }, 404);
+            const ids = [...new Set(named.filter(([, f]) => f).map(([, f]) => f.id))];
             await queueCheck(ids);
             const all = readChecks();
-            return send({ ok: true, checks: Object.fromEntries(ids.map(i => [i, all[i]])) });
+            return send({
+              ok: true,
+              checks: Object.fromEntries(ids.map(i => [i, all[i]])),
+              ...(missing.length ? { missing, why: noFrame(missing[0]) } : {})
+            });
           }
 
           if (route === '/working') {
@@ -2047,9 +2300,15 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
           // whole thing back. That round trip is the expensive part when an agent is the
           // one moving frames, and the list it would have to carry grows with the board.
           if (route === '/frame/move' && req.method === 'POST') {
-            const { page, section, after, to } = await body();
+            const { page: askedFor, section, after: afterAsked, to } = await body();
             const pages = listPages();
-            if (!pages.some(p => p.id === page)) return send({ error: 'no such frame' }, 404);
+            const moving = findFrame(askedFor, pages);
+            if (!moving) return send({ error: noFrame(askedFor) }, 404);
+            const page = moving.id;
+            // The frame to land behind is named the same ways; 'start' and '' keep their meaning.
+            const after = afterAsked === undefined || afterAsked === null || afterAsked === '' || afterAsked === 'start'
+              ? afterAsked
+              : ((findFrame(afterAsked, pages) || { id: String(afterAsked) }).id);
             if (section === undefined && after === undefined && to === undefined) {
               return send({ error: 'say where: a section, a frame to land after, or a place' }, 400);
             }
@@ -2105,7 +2364,10 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
 
           if (route === '/frame/rename' && req.method === 'POST') {
             const { page, title } = await body();
-            const done = renameFrame(page, title);
+            const found = findFrame(page);
+            if (!found) return send({ error: noFrame(page) }, 404);
+            const done = renameFrame(found.id, title);
+            if (!done.error) boardChanged();
             return send(done, done.error ? 400 : 200);
           }
 
@@ -2125,13 +2387,11 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             const done = [];
             for (const item of list) {
               const want = String(item.page || item.id || '').trim();
-              const pages = listPages();
-              const found =
-                pages.find(p => p.id === want) ||
-                pages.find(p => path.basename(p.file) === want) ||
-                pages.find(p => p.title === want);
-              if (!found) { done.push({ page: want, error: 'no such frame' }); continue; }
+              const found = findFrame(want);
+              if (!found) { done.push({ page: want, error: noFrame(want) }); continue; }
               const out = renameFrame(found.id, item.title);
+              // The next name in the list is looked up in the board as it is now.
+              boardChanged();
               done.push({ page: want, ...out });
             }
             const bad = done.filter(d => d.error).length;
@@ -2140,8 +2400,8 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
 
           if (route === '/export' && req.method === 'POST') {
             const asked = await body();
-            const found = listPages().find(p => p.id === asked.page);
-            if (!found) return send({ error: 'no such frame' }, 404);
+            const found = findFrame(asked.page);
+            if (!found) return send({ error: noFrame(asked.page) }, 404);
             if (!found.url) return send({ error: 'this frame is drawn by the canvas and has no page to shoot' }, 400);
             // A live route is already an absolute URL on its own dev server; a page this
             // server serves is shot through the address the board itself is talking to.
@@ -2163,7 +2423,9 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               });
               return send({ ok: true, ...made });
             } catch (err) {
-              return send({ error: err.message }, 500);
+              // A page that is not drawn is refused rather than failed: the export did what
+              // it should, which is not to write a picture of an error.
+              return send({ error: err.message }, /^Not exported/.test(err.message) ? 422 : 500);
             }
           }
 
@@ -2199,7 +2461,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
               });
               return send({ ok: true, ...made });
             } catch (err) {
-              return send({ error: err.message }, 500);
+              return send({ error: err.message }, /^Not exported/.test(err.message) ? 422 : 500);
             }
           }
 
@@ -2212,7 +2474,7 @@ import IOSNavBar from '@kit/ios/IOSNavBar.astro';
             if (!title) return send({ error: 'a title is needed' }, 400);
             const id = slug(title);
             const file = pagesDir(id + '.json');
-            if (!fs.existsSync(file)) writeJson(file, emptyPage(title));
+            if (!fs.existsSync(file)) { writeJson(file, emptyPage(title)); boardChanged(); }
             return send({ ok: true, id });
           }
 

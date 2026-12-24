@@ -11,13 +11,17 @@
 
 import { withPage, stopChrome } from './chrome.js';
 
+// Seventy five seconds at most, all of it: the reading below stops at thirty, and the load
+// it waits for at sixty. A page that never loads ends there, so a frame waiting on its
+// height is told an answer rather than waiting for ever.
 export async function measureHeight({ url, width = 1440, viewport = 900, onHeight }) {
   return withPage({
     viewport: {
       width: Math.max(200, Math.round(width)),
       height: Math.max(400, Math.round(viewport)),
       deviceScaleFactor: 1
-    }
+    },
+    limit: 75000
   }, async page => {
     const read = () => page.evaluate(() => Math.max(
       document.documentElement.scrollHeight,
