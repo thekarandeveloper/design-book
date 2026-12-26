@@ -327,3 +327,6 @@ given a phone board's rules and a starter phone page coming back (`live.js`, `ru
 `setup.js`); a board stuck on loading with a `.port` nobody answered, and a tab gone blank
 navy (`src/server.js`, `src/board-editor.js`); and no way to make a board without the editor
 (`app/tools/cli.mjs`).
+
+### export of exp:98-home-theme-menstrual answered without a file key on the first call (batch of four exports, took over 120s); a lone retry worked
+2026-12-24 · v0.77.0 · ~/Documents/Rachna-Labs/02-Sakhi/02-Platforms/00-Shared/03-Design/.designbook
